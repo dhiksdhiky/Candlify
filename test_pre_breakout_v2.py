@@ -191,3 +191,144 @@ def test_stockbit_broksum_scraper_helpers():
     assert _decode_jwt_exp("invalid") == 0
 
 
+def test_stockbit_fetch_broker_activity_parsing_and_warrant_filter(monkeypatch):
+    from datetime import date
+    from worker.scraper import BroksumScraper
+
+    scraper = BroksumScraper()
+    mock_payload = {
+        "data": {
+            "broker_summary": {
+                "brokers_buy": [
+                    {
+                        "netbs_broker_code": "BK",
+                        "netbs_stock_code": "BBCA",
+                        "blot": "59414",
+                        "bval": "3.57346825e+10",
+                        "netbs_buy_avg_price": "6014.522250647996",
+                    },
+                    {
+                        "netbs_broker_code": "BK",
+                        "netbs_stock_code": "ANTMZPCK7A",
+                        "blot": "1000",
+                        "bval": "5000000",
+                        "netbs_buy_avg_price": "50",
+                    },
+                ],
+                "brokers_sell": [
+                    {
+                        "netbs_broker_code": "BK",
+                        "netbs_stock_code": "BBCA",
+                        "slot": "336562",
+                        "sval": "2.0300402e+11",
+                        "netbs_sell_avg_price": "6031.6975772665955",
+                    },
+                    {
+                        "netbs_broker_code": "BK",
+                        "netbs_stock_code": "ISAP-W",
+                        "slot": "500",
+                        "sval": "1000000",
+                        "netbs_sell_avg_price": "20",
+                    },
+                ],
+            }
+        }
+    }
+    monkeypatch.setattr(scraper, "_auth_get", lambda url, params, label="": mock_payload)
+
+    records = scraper.fetch_broker_activity(
+        "BK", date(2026, 12, 3), valid_tickers={"BBCA", "BMRI"}
+    )
+    assert len(records) == 1
+    rec = records[0]
+    assert rec["ticker"] == "BBCA"
+    assert rec["broker_code"] == "BK"
+    assert rec["buy_vol"] == 59414
+    assert rec["buy_val"] == pytest.approx(35734682500.0)
+    assert rec["buy_avg"] == pytest.approx(6014.522250647996)
+    assert rec["sell_vol"] == 336562
+    assert rec["sell_val"] == pytest.approx(203004020000.0)
+    assert rec["sell_avg"] == pytest.approx(6031.6975772665955)
+    assert rec["net_vol"] == -277148
+    assert rec["net_val"] == pytest.approx(-167269337500.0)
+
+    # Also verify regex fallback when valid_tickers is None still filters out warrants
+    records_regex = scraper.fetch_broker_activity("BK", date(2026, 12, 3), valid_tickers=None)
+    assert [r["ticker"] for r in records_regex] == ["BBCA"]
+
+
+def test_stockbit_fetch_active_brokers_sort_and_fallback(monkeypatch):
+    from datetime import date
+    from worker.scraper import BroksumScraper
+
+    scraper = BroksumScraper()
+
+    # 1. Primary endpoint /order-trade/broker/top sorted DESC by total_value
+    monkeypatch.setattr(
+        scraper,
+        "_auth_get",
+        lambda url, params, label="": {
+            "data": {
+                "list": [
+                    {"code": "AD", "total_value": "1000000"},
+                    {"code": "YP", "total_value": "9500000000"},
+                    {"code": "BK", "total_value": "4200000000"},
+                ]
+            }
+        },
+    )
+    assert scraper.fetch_active_brokers(date(2026, 12, 7)) == ["YP", "BK", "AD"]
+
+    # 2. Fallback to /brokers puts TOP_PRIORITY_BROKERS first
+    def fake_auth_get(url, params, label=""):
+        if "broker/top" in url:
+            raise RuntimeError("temporary error")
+        return {
+            "data": [
+                {"code": "AD"},
+                {"code": "BK"},
+                {"code": "YP"},
+            ]
+        }
+
+    monkeypatch.setattr(scraper, "_auth_get", fake_auth_get)
+    fallback_brokers = scraper.fetch_active_brokers(date(2026, 12, 7))
+    assert fallback_brokers[:2] == ["YP", "BK"]
+    assert fallback_brokers[2] == "AD"
+
+
+def test_harvester_shadow_empty_circuit_breaker(monkeypatch):
+    from datetime import date
+    from worker.harvester import BatchHarvester, EmptyBrokerDataError
+
+    monkeypatch.setattr("worker.harvester.TEST_MODE", False)
+    harv = BatchHarvester()
+    target_d = date(2026, 12, 7)
+
+    monkeypatch.setattr(harv, "get_pending_dates", lambda: [(target_d, 800, 0)])
+    monkeypatch.setattr(harv, "get_valid_tickers", lambda: {"BBCA", "BBRI"})
+    monkeypatch.setattr(
+        harv.scraper,
+        "fetch_active_brokers",
+        lambda d: ["YP", "BK", "AK", "CC", "ZP", "PD", "XL", "KZ", "YU", "MG"],
+    )
+
+    calls = []
+
+    def always_empty(broker_code, date_obj, valid_tickers=None):
+        calls.append(broker_code)
+        raise EmptyBrokerDataError("shadow empty")
+
+    gaps_recorded = []
+    monkeypatch.setattr(harv.scraper, "fetch_and_save_by_broker", always_empty)
+    monkeypatch.setattr(harv, "record_gap", lambda t, d, reason: gaps_recorded.append((t, d, reason)))
+    monkeypatch.setattr("worker.harvester.time.sleep", lambda s: None)
+
+    has_more = harv.run_batch()
+    assert has_more is False
+    assert harv.last_batch_aborted is True
+    assert len(calls) == 8
+    assert gaps_recorded == []
+
+
+

@@ -8,7 +8,7 @@ on:
 
 concurrency:
   group: glory-harvester
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   run-harvester:
@@ -47,6 +47,7 @@ jobs:
           warp-cli --accept-tos proxy port 40000 || warp-cli --accept-tos set-proxy-port 40000 || true
           warp-cli --accept-tos connect || true
           sleep 4
+          warp-cli --accept-tos status || true
           if python -c "from curl_cffi import requests as cf; r = cf.get('https://www.idx.co.id/primary/TradingSummary/GetStockSummary?length=1&start=0', headers={'Accept':'application/json, text/plain, */*','Referer':'https://www.idx.co.id/id/data-pasar/ringkasan-perdagangan/ringkasan-saham'}, impersonate='chrome131', proxies={'http':'socks5h://127.0.0.1:40000','https':'socks5h://127.0.0.1:40000'}, timeout=15); print('WARP Pre-check HTTP:', r.status_code); exit(0 if r.status_code == 200 else 1)"; then
             echo "✅ Clean WARP IP verified for IDX (HTTP 200)!"
             break

@@ -1,15 +1,16 @@
 """
-harvester.py — Broker Summary Harvester Orchestrator (Stockbit Exodus Engine)
-=============================================================================
-Mengatur batch pengambilan Broker Summary dari API Stockbit (exodus.stockbit.com).
-Bergantung pada data harga_saham yang sudah ada dari pipeline.
+harvester.py — Broker Summary Harvester Orchestrator (Stockbit Broker-Centric Engine)
+=====================================================================================
+Mengatur pengambilan Broker Summary secara Broker-Centric per tanggal bursa dari API
+Stockbit (/order-trade/broker/top & /findata-view/marketdetectors/activity/{BROKER}/detail).
 
-Error Handling & Keamanan Akun:
-  - AuthExpiredError (401/403 & refresh gagal) → Langsung hentikan batch (Zero Brute-Force).
-  - Soft Block (HTTP 429) → Circuit Breaker: cooldown 10 menit, lalu lanjut.
-  - EmptyBrokerDataError (HTTP 200 tapi 0 transaksi) → Catat gap, tidak memicu outage palsu.
-  - Server-wide 5xx / Outage → Probe cooldown 60s pada gagal ke-5, abort batch pada gagal ke-8.
-  - Retry Phase: ulang target error transien di akhir batch.
+Keunggulan & Perlindungan Akun:
+  - ~10x Lebih Efisien & Aman: ~89 request/hari (per broker aktif) dibanding ~944/hari.
+  - MAX_DATES_PER_RUN = 4: membatasi maksimal ~360 request per run untuk melindungi akun.
+  - Shadow-Empty Circuit Breaker: jika >= 8 broker aktif teratas berturut-turut mengembalikan
+    data kosong sebelum ada satupun sukses, batch langsung dihentikan (anti-racun harvester_gaps).
+  - AuthExpiredError (401/403 & refresh gagal) → langsung hentikan batch (Zero Brute-Force).
+  - Soft Block (HTTP 429) → Circuit Breaker cooldown 10 menit (abort jika >= 3x rate-limit).
 """
 
 import os
@@ -17,15 +18,17 @@ import sys
 import time
 import random
 import logging
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
 from db_config import (
-    engine, SessionLocal, log_to_db,
-    get_date_cutoff_sql, TEST_MODE,
-    GAP_EXCLUDE_SQL, today_jkt, get_dialect,
-    get_backfill_floor
+    SessionLocal,
+    log_to_db,
+    TEST_MODE,
+    today_jkt,
+    get_dialect,
+    get_backfill_floor,
 )
 from scraper import (
     BroksumScraper,
@@ -39,17 +42,16 @@ from dotenv import load_dotenv
 load_dotenv()
 logger = logging.getLogger("Harvester")
 
-# ── Konfigurasi Pacing Aman (Human-like Jitter) ─────────────
-TARGET_LIMIT = 500 if not TEST_MODE else 10
-DELAY_MIN = 2.0 if not TEST_MODE else 0.5
-DELAY_MAX = 4.5 if not TEST_MODE else 1.5
+# ── Konfigurasi Pacing Aman & Batas Keamanan Akun ───────────
+MAX_DATES_PER_RUN = 4 if not TEST_MODE else 1
+MIN_COVERAGE_RATIO = 0.90
+SHADOW_EMPTY_THRESHOLD = 8
+DELAY_MIN = 2.0 if not TEST_MODE else 0.3
+DELAY_MAX = 4.0 if not TEST_MODE else 0.8
 COOLDOWN_SOFT_BLOCK = 600 if not TEST_MODE else 30  # 10 menit prod, 30s test
-COOLDOWN_RETRY = 30 if not TEST_MODE else 5
-COOLDOWN_BATCH = 30 if not TEST_MODE else 5
+COOLDOWN_RETRY = 30 if not TEST_MODE else 2
+COOLDOWN_BATCH = 15 if not TEST_MODE else 2
 REST_INTERVAL = 60 * 60 * 3 if not TEST_MODE else 30  # 3 jam prod, 30s test
-
-TELEGRAM_BOT_TOKEN = os.getenv("TELE_BOT_DHIKSDHIKY")
-TELEGRAM_CHAT_ID = os.getenv("TELE_CHAT_ID_DHIKA")
 
 
 class BatchHarvester:
@@ -57,46 +59,182 @@ class BatchHarvester:
         self.scraper = BroksumScraper()
         self.touched_dates = set()
         self.last_batch_aborted = False
+        self.session_dates_attempted = set()
+        self.dates_processed_this_run = 0
 
-    def get_pending_targets(self) -> list:
+    def _normalize_date(self, target_date):
+        if isinstance(target_date, str):
+            return datetime.strptime(target_date[:10], "%Y-%m-%d").date()
+        elif isinstance(target_date, datetime):
+            return target_date.date()
+        return target_date
+
+    def get_valid_tickers(self) -> set[str] | None:
+        """Muat set kode saham valid dari daftar_saham (menyaring waran/structured warrant)."""
+        try:
+            with SessionLocal() as db:
+                rows = db.execute(text("SELECT kode FROM daftar_saham")).fetchall()
+                tickers = {str(r[0]).strip().upper() for r in rows if r[0]}
+                return tickers if tickers else None
+        except Exception as e:
+            logger.warning(f"⚠️ Gagal membaca daftar_saham untuk filter ticker: {e}")
+            return None
+
+    def clear_date_gaps(self, target_date):
+        """Hapus catatan harvester_gaps untuk tanggal yang sudah memenuhi target coverage."""
+        try:
+            with SessionLocal() as db:
+                res = db.execute(
+                    text("DELETE FROM harvester_gaps WHERE date = :date"),
+                    {"date": target_date},
+                )
+                deleted = res.rowcount or 0
+                db.commit()
+                if deleted > 0:
+                    logger.info(f"🧹 Membersihkan {deleted} baris gap lama pada {target_date}.")
+        except Exception as e:
+            logger.debug(f"⚠️ Gagal bersihkan gap tanggal {target_date}: {e}")
+
+    def heal_mass_gap_dates(self, lookback_days: int = 14) -> int:
         """
-        Cari pasangan (ticker, tanggal) di harga_saham yang belum punya
-        broker_summary. Hanya ambil yang volume > 0, berada di dalam batas retensi
-        (backfill_floor), dan tidak terdaftar di harvester_gaps (attempts >= 3).
-        Diurutkan dari tanggal terbaru & nilai transaksi terbesar (DESC) agar
-        data hari H langsung lengkap lebih dulu saat pulih dari outage multi-hari.
+        Reset baris sentinel __DAY_SWEEP__ jika coverage masih < MIN_COVERAGE_RATIO dan
+        percobaan terakhir sudah > 12 jam yang lalu (guard anti-loop).
+        """
+        backfill_floor = get_backfill_floor()
+        min_check = max(backfill_floor, today_jkt() - timedelta(days=lookback_days))
+        cutoff_12h_utc = datetime.now(timezone.utc) - timedelta(hours=12)
+        healed_rows = 0
+        try:
+            with SessionLocal() as db:
+                rows = db.execute(
+                    text("""
+                        SELECT
+                            h.tanggal,
+                            SUM(CASE WHEN h.volume > 0 THEN 1 ELSE 0 END) AS active_vol,
+                            (SELECT COUNT(DISTINCT b.ticker) FROM broker_summary b WHERE b.date = h.tanggal) AS broksum_cnt,
+                            (SELECT MAX(g.last_attempt) FROM harvester_gaps g WHERE g.date = h.tanggal AND g.ticker = '__DAY_SWEEP__') AS last_try
+                        FROM harga_saham h
+                        JOIN daftar_saham ds ON h.ticker = ds.kode
+                        WHERE h.tanggal >= :min_check
+                        GROUP BY h.tanggal
+                        ORDER BY h.tanggal ASC
+                    """),
+                    {"min_check": min_check},
+                ).fetchall()
+
+                for r in rows:
+                    tgl = r[0]
+                    active_vol = int(r[1] or 0)
+                    broksum_cnt = int(r[2] or 0)
+                    last_try = r[3]
+
+                    if active_vol <= 0 or last_try is None:
+                        continue
+                    coverage = broksum_cnt / active_vol
+                    if coverage >= MIN_COVERAGE_RATIO:
+                        continue
+
+                    try:
+                        lt_dt = last_try
+                        if isinstance(lt_dt, str):
+                            lt_dt = datetime.fromisoformat(lt_dt.replace("Z", "+00:00")[:25])
+                        if lt_dt.tzinfo is None:
+                            lt_dt = lt_dt.replace(tzinfo=timezone.utc)
+                        else:
+                            lt_dt = lt_dt.astimezone(timezone.utc)
+                        if lt_dt > cutoff_12h_utc:
+                            continue
+                    except Exception:
+                        pass
+
+                    res = db.execute(
+                        text("DELETE FROM harvester_gaps WHERE date = :d AND ticker = '__DAY_SWEEP__'"),
+                        {"d": tgl},
+                    )
+                    deleted = res.rowcount or 0
+                    healed_rows += deleted
+                    if deleted > 0:
+                        logger.info(
+                            f"🩹 [Self-Heal] Reset sentinel sweep pada {tgl} "
+                            f"(coverage {broksum_cnt}/{active_vol} = {coverage*100:.1f}%)."
+                        )
+
+                if healed_rows > 0:
+                    db.commit()
+        except Exception as e:
+            logger.warning(f"⚠️ [Self-Heal] Gagal memeriksa anomali harvester_gaps: {e}")
+        return healed_rows
+
+    def get_pending_dates(self) -> list[tuple]:
+        """
+        Cari tanggal bursa di harga_saham (>= backfill_floor) yang coverage broksum-nya
+        masih < MIN_COVERAGE_RATIO, diurutkan dari tanggal terbaru (DESC).
         """
         gap_threshold = today_jkt() - timedelta(days=30)
         backfill_floor = get_backfill_floor()
-        query = text(f"""
-            SELECT h.ticker, h.tanggal
+        query = text("""
+            SELECT
+                h.tanggal,
+                SUM(CASE WHEN h.volume > 0 THEN 1 ELSE 0 END) AS active_vol,
+                (SELECT COUNT(DISTINCT b.ticker) FROM broker_summary b WHERE b.date = h.tanggal) AS broksum_cnt
             FROM harga_saham h
             JOIN daftar_saham ds ON h.ticker = ds.kode
-            WHERE h.volume > 0
-            AND h.tanggal >= :backfill_floor
-            AND NOT EXISTS (
-                SELECT 1 FROM broker_summary b
-                WHERE b.ticker = h.ticker AND b.date = h.tanggal
-            )
-            AND {GAP_EXCLUDE_SQL}
-            ORDER BY h.tanggal DESC, COALESCE(h.value, 0) DESC, h.volume DESC
-            LIMIT :limit
+            WHERE h.tanggal >= :backfill_floor
+              AND NOT EXISTS (
+                  SELECT 1 FROM harvester_gaps g
+                  WHERE g.ticker = '__DAY_SWEEP__'
+                    AND g.date = h.tanggal
+                    AND g.attempts >= 3
+                    AND g.last_attempt > :gap_threshold
+              )
+            GROUP BY h.tanggal
+            ORDER BY h.tanggal DESC
         """)
         try:
             with SessionLocal() as db:
-                results = db.execute(query, {
-                    "limit": TARGET_LIMIT,
-                    "gap_threshold": gap_threshold,
-                    "backfill_floor": backfill_floor
-                }).fetchall()
-                return results
+                rows = db.execute(
+                    query,
+                    {"backfill_floor": backfill_floor, "gap_threshold": gap_threshold},
+                ).fetchall()
+                pending = []
+                for r in rows:
+                    norm_d = self._normalize_date(r[0])
+                    active_vol = int(r[1] or 0)
+                    broksum_cnt = int(r[2] or 0)
+                    if active_vol <= 0 or norm_d in self.session_dates_attempted:
+                        continue
+                    if (broksum_cnt / active_vol) < MIN_COVERAGE_RATIO:
+                        pending.append((norm_d, active_vol, broksum_cnt))
+                return pending
         except SQLAlchemyError as e:
-            logger.error(f"❌ DB Error saat fetch targets: {e}")
-            log_to_db("harvester", "CRITICAL", "Gagal fetch pending targets", exc_info=e)
+            logger.error(f"❌ DB Error saat fetch pending dates: {e}")
+            log_to_db("harvester", "CRITICAL", "Gagal fetch pending dates", exc_info=e)
             return []
 
+    def _get_date_coverage(self, target_date) -> tuple[int, int]:
+        """Hitung ulang (broksum_cnt, active_vol) dari DB untuk 1 tanggal."""
+        try:
+            with SessionLocal() as db:
+                row = db.execute(
+                    text("""
+                        SELECT
+                            SUM(CASE WHEN h.volume > 0 THEN 1 ELSE 0 END) AS active_vol,
+                            (SELECT COUNT(DISTINCT b.ticker) FROM broker_summary b WHERE b.date = h.tanggal) AS broksum_cnt
+                        FROM harga_saham h
+                        JOIN daftar_saham ds ON h.ticker = ds.kode
+                        WHERE h.tanggal = :d
+                        GROUP BY h.tanggal
+                    """),
+                    {"d": target_date},
+                ).fetchone()
+                if row:
+                    return int(row[1] or 0), int(row[0] or 0)
+        except Exception as e:
+            logger.debug(f"⚠️ Gagal hitung coverage {target_date}: {e}")
+        return 0, 0
+
     def record_gap(self, ticker: str, target_date, reason: str):
-        """Catat gap terisolasi ke tabel harvester_gaps."""
+        """Catat gap ke tabel harvester_gaps."""
         try:
             dialect = get_dialect()
             if dialect == "sqlite":
@@ -123,196 +261,254 @@ class BatchHarvester:
         except Exception as e:
             logger.warning(f"⚠️ Gagal catat gap ({ticker}, {target_date}): {e}")
 
-    def _normalize_date(self, target_date):
-        if isinstance(target_date, str):
-            from datetime import datetime as dt
-            return dt.strptime(target_date[:10], "%Y-%m-%d").date()
-        elif isinstance(target_date, datetime):
-            return target_date.date()
-        return target_date
-
-    def process_target(self, ticker: str, target_date) -> str:
+    def process_broker(
+        self,
+        broker_code: str,
+        target_date,
+        valid_tickers: set[str] | None = None,
+    ) -> tuple[str, int]:
         """
-        Proses satu target scraping.
-        Returns: 'success', 'empty', 'soft_block', 'auth_expired', atau 'error'
+        Ambil & simpan seluruh transaksi 1 broker untuk 1 tanggal.
+        Returns: (status, saved_rows) dengan status:
+            'success', 'empty', 'soft_block', 'auth_expired', atau 'error'
         """
         try:
             norm_date = self._normalize_date(target_date)
-            logger.debug(f"🕷️ Scraping {ticker} [{norm_date}]...")
-            self.scraper.fetch_and_save(ticker, norm_date)
+            saved = self.scraper.fetch_and_save_by_broker(
+                broker_code, norm_date, valid_tickers=valid_tickers
+            )
             self.touched_dates.add(norm_date)
-            return 'success'
+            return ("success", saved)
         except EmptyBrokerDataError:
-            norm_date = self._normalize_date(target_date)
-            logger.info(f"ℹ️ [{ticker}] {norm_date} → Tidak ada transaksi broker di Stockbit (catat gap).")
-            return 'empty'
+            return ("empty", 0)
         except AuthExpiredError as ae:
             logger.error(f"🛑 AUTH CIRCUIT BREAKER: {ae}")
-            log_to_db("harvester", "CRITICAL", f"Auth Stockbit expired: {ae}", ticker=ticker)
-            return 'auth_expired'
+            log_to_db("harvester", "CRITICAL", f"Auth Stockbit expired: {ae}", ticker=broker_code)
+            return ("auth_expired", 0)
         except SoftBlockError as sbe:
             logger.error(f"🛑 CIRCUIT BREAKER (Rate-Limit): {sbe}")
-            return 'soft_block'
+            return ("soft_block", 0)
         except Exception as e:
-            logger.warning(f"⚠️ Gagal {ticker} [{target_date}]: {str(e)[:250]}")
-            return 'error'
+            logger.warning(f"⚠️ Gagal broker {broker_code} [{target_date}]: {str(e)[:250]}")
+            return ("error", 0)
 
     def run_batch(self) -> bool:
         """
-        Eksekusi satu batch harvesting.
-        Returns: True jika masih ada data pending, False jika sudah complete atau dihentikan karena outage/auth.
+        Eksekusi 1 tanggal bursa pending dalam mode Broker-Centric.
+        Returns: True jika masih ada tanggal pending berikutnya & belum mencapai batas aman,
+                 False jika sudah up-to-date, mencapai MAX_DATES_PER_RUN, atau terkena circuit breaker.
         """
         self.last_batch_aborted = False
-        logger.info("═══════════════════════════════════════════")
-        logger.info("  🕷️ HARVESTER BATCH DIMULAI (STOCKBIT)")
-        logger.info("═══════════════════════════════════════════")
 
-        targets = self.get_pending_targets()
-        total_targets = len(targets)
-
-        if total_targets == 0:
-            logger.info("✅ Tidak ada data pending. Database sudah up-to-date.")
+        if self.dates_processed_this_run >= MAX_DATES_PER_RUN:
+            logger.info(
+                f"🛡️ Batas aman MAX_DATES_PER_RUN ({MAX_DATES_PER_RUN} tanggal) tercapai untuk melindungi "
+                "akun Stockbit; tanggal sisa dilanjutkan pada jadwal berikutnya."
+            )
             return False
 
-        logger.info(f"📋 {total_targets} target ditemukan.")
+        logger.info("═══════════════════════════════════════════")
+        logger.info("  🕷️ HARVESTER BATCH DIMULAI (BROKER-CENTRIC)")
+        logger.info("═══════════════════════════════════════════")
 
-        success_count = 0
-        deferred_queue = []
+        pending_dates = self.get_pending_dates()
+        if not pending_dates:
+            logger.info("✅ Tidak ada tanggal bursa yang perlu disinkronkan. Database sudah up-to-date.")
+            return False
+
+        target_date, active_vol, before_cnt = pending_dates[0]
+        norm_date = self._normalize_date(target_date)
+        self.session_dates_attempted.add(norm_date)
+
+        logger.info(
+            f"📅 Target tanggal: {norm_date} (coverage saat ini {before_cnt}/{active_vol} emiten = "
+            f"{(before_cnt / active_vol * 100):.1f}%). Sisa antrean: {len(pending_dates)} hari."
+        )
+
+        valid_tickers = self.get_valid_tickers()
+
+        try:
+            brokers = self.scraper.fetch_active_brokers(norm_date)
+        except AuthExpiredError as ae:
+            logger.error(f"🛑 AUTH CIRCUIT BREAKER saat ambil daftar broker: {ae}")
+            log_to_db("harvester", "CRITICAL", f"Auth Stockbit expired: {ae}")
+            self.last_batch_aborted = True
+            return False
+        except SoftBlockError as sbe:
+            logger.error(f"🛑 RATE-LIMIT saat ambil daftar broker: {sbe}")
+            self.last_batch_aborted = True
+            return False
+        except Exception as e:
+            logger.error(f"❌ Gagal mengambil daftar broker aktif {norm_date}: {e}")
+            self.last_batch_aborted = True
+            return False
+
+        if TEST_MODE:
+            brokers = brokers[:3]
+
+        total_brokers = len(brokers)
+        logger.info(f"🏦 {total_brokers} broker aktif akan disapu untuk {norm_date}...")
+
+        success_brokers = 0
+        total_rows_saved = 0
+        deferred_brokers = []
         consecutive_failures = 0
-        throttle_detected = False
+        consecutive_empty = 0
+        soft_block_count = 0
         has_any_success = False
-        aborted_by_outage = False
+        aborted = False
 
         # ── Fase Utama ──────────────────────────────────────
-        for i, row in enumerate(targets):
-            ticker, target_date = row[0], row[1]
-            status = self.process_target(ticker, target_date)
+        for i, broker_code in enumerate(brokers):
+            status, saved = self.process_broker(broker_code, norm_date, valid_tickers=valid_tickers)
 
-            if status == 'success':
-                success_count += 1
+            if status == "success":
+                success_brokers += 1
+                total_rows_saved += saved
                 consecutive_failures = 0
+                consecutive_empty = 0
                 has_any_success = True
-            elif status == 'empty':
-                # Server sehat (HTTP 200), hanya emiten ini yang kosong di tanggal tsb
+            elif status == "empty":
                 consecutive_failures = 0
-                has_any_success = True
-                self.record_gap(ticker, target_date, reason="empty_broksum")
-            elif status == 'auth_expired':
+                consecutive_empty += 1
+                if not has_any_success and consecutive_empty >= SHADOW_EMPTY_THRESHOLD:
+                    logger.error(
+                        f"🛑 SHADOW-EMPTY CIRCUIT BREAKER: >={SHADOW_EMPTY_THRESHOLD} broker aktif teratas "
+                        f"berturut-turut kosong pada {norm_date}. Menghentikan harvester agar akun aman dan "
+                        "tabel gap tidak tercemar."
+                    )
+                    log_to_db(
+                        "harvester",
+                        "CRITICAL",
+                        f"Shadow-empty terdeteksi pada {norm_date} ({consecutive_empty} broker kosong beruntun)",
+                    )
+                    aborted = True
+                    break
+            elif status == "auth_expired":
                 logger.error(
                     "🛑 Menghentikan batch seketika karena sesi token Stockbit kedaluwarsa/ditolak "
                     "(mencegah akun terkunci)."
                 )
-                aborted_by_outage = True
+                aborted = True
                 break
+            elif status == "soft_block":
+                soft_block_count += 1
+                consecutive_failures += 1
+                if soft_block_count >= 3:
+                    logger.error(
+                        "🛑 RATE-LIMIT CIRCUIT BREAKER: >=3 kali HTTP 429 pada batch ini. "
+                        "Menghentikan batch demi keamanan akun."
+                    )
+                    aborted = True
+                    break
+                logger.warning(f"💤 Cooldown {COOLDOWN_SOFT_BLOCK}s (Rate-Limit 429)...")
+                log_to_db("harvester", "WARNING", "Circuit Breaker 429 aktif", ticker=broker_code)
+                time.sleep(COOLDOWN_SOFT_BLOCK)
+                deferred_brokers.append(broker_code)
             else:
                 consecutive_failures += 1
                 if consecutive_failures == 5:
                     probe_wait = 60 if not TEST_MODE else 2
                     logger.warning(
-                        f"🚨 Throttle/gangguan jaringan terdeteksi (5 non-success berurutan). "
-                        f"Skip gap marking & cooldown {probe_wait}s sebelum probe ulang..."
+                        f"🚨 Gangguan jaringan terdeteksi (5 gagal berurutan). "
+                        f"Cooldown {probe_wait}s sebelum probe ulang..."
                     )
-                    throttle_detected = True
                     time.sleep(probe_wait)
                 elif consecutive_failures >= 8:
                     logger.error(
-                        "🛑 Server masih gangguan setelah probe ulang "
-                        "(>=8 gagal beruntun). Menghentikan batch lebih awal agar aman "
-                        "(target tetap aman di antrean)."
+                        "🛑 Server masih gangguan setelah probe ulang (>=8 gagal beruntun). "
+                        "Menghentikan batch lebih awal agar aman."
                     )
-                    throttle_detected = True
-                    aborted_by_outage = True
+                    aborted = True
                     break
+                deferred_brokers.append(broker_code)
 
-                if status == 'soft_block':
-                    logger.warning(f"💤 Cooldown {COOLDOWN_SOFT_BLOCK}s (Rate-Limit 429)...")
-                    log_to_db("harvester", "WARNING", "Circuit Breaker aktif", ticker=ticker)
-                    time.sleep(COOLDOWN_SOFT_BLOCK)
-                    deferred_queue.append((ticker, target_date))
-                    logger.info("🔄 Melanjutkan setelah cooldown.")
-                else:
-                    deferred_queue.append((ticker, target_date))
-
-            if (i + 1) % 50 == 0 or (i + 1) == total_targets:
+            if (i + 1) % 15 == 0 or (i + 1) == total_brokers:
                 logger.info(
-                    f"📊 Progress Harvester: {i+1}/{total_targets} target ({(i+1)/total_targets*100:.1f}%) | "
-                    f"✅ {success_count} sukses"
+                    f"📊 Progress [{norm_date}]: {i+1}/{total_brokers} broker "
+                    f"({(i+1)/total_brokers*100:.1f}%) | ✅ {success_brokers} aktif | 💾 {total_rows_saved} baris"
                 )
 
-            if i < total_targets - 1:
-                if not TEST_MODE and (i + 1) % 40 == 0:
-                    pause_s = random.uniform(8.0, 15.0)
+            if i < total_brokers - 1:
+                if not TEST_MODE and (i + 1) % 30 == 0:
+                    pause_s = random.uniform(6.0, 12.0)
                     logger.info(f"☕ Jeda natural anti-spam ({pause_s:.1f}s)...")
                     time.sleep(pause_s)
                 else:
                     time.sleep(random.uniform(DELAY_MIN, DELAY_MAX))
 
         # ── Fase Retry ──────────────────────────────────────
-        if deferred_queue and not aborted_by_outage:
+        if deferred_brokers and not aborted:
             logger.info(
-                f"🔄 Cooldown {COOLDOWN_RETRY}s sebelum retry "
-                f"({len(deferred_queue)} target)..."
+                f"🔄 Cooldown {COOLDOWN_RETRY}s sebelum retry ({len(deferred_brokers)} broker)..."
             )
             time.sleep(COOLDOWN_RETRY)
 
-            for i, (ticker, target_date) in enumerate(deferred_queue):
-                logger.info(f"🔁 [RETRY] {ticker} [{target_date}]...")
-                status = self.process_target(ticker, target_date)
-
-                if status == 'success':
-                    success_count += 1
+            for i, broker_code in enumerate(deferred_brokers):
+                logger.info(f"🔁 [RETRY] Broker {broker_code} [{norm_date}]...")
+                status, saved = self.process_broker(
+                    broker_code, norm_date, valid_tickers=valid_tickers
+                )
+                if status == "success":
+                    success_brokers += 1
+                    total_rows_saved += saved
                     consecutive_failures = 0
                     has_any_success = True
-                elif status == 'empty':
-                    consecutive_failures = 0
-                    has_any_success = True
-                    self.record_gap(ticker, target_date, reason="empty_broksum")
-                elif status == 'auth_expired':
-                    aborted_by_outage = True
+                elif status == "auth_expired":
+                    aborted = True
                     break
-                else:
+                elif status == "soft_block":
+                    soft_block_count += 1
+                    if soft_block_count >= 3:
+                        aborted = True
+                        break
+                    time.sleep(COOLDOWN_SOFT_BLOCK)
+                elif status == "error":
                     consecutive_failures += 1
-                    if consecutive_failures >= 5:
-                        throttle_detected = True
                     if consecutive_failures >= 8:
-                        logger.error("🛑 Gangguan berlanjut pada fase retry. Menghentikan retry lebih awal.")
-                        aborted_by_outage = True
+                        aborted = True
                         break
 
-                    if status == 'soft_block':
-                        logger.warning(f"💤 Cooldown {COOLDOWN_SOFT_BLOCK}s pada retry...")
-                        time.sleep(COOLDOWN_SOFT_BLOCK)
-                    else:
-                        log_to_db("harvester", "WARNING", "Gagal setelah retry", ticker=ticker)
-
-                    # F1: Catat gap HANYA jika bukan throttle dan run ini punya minimal 1 success!
-                    if has_any_success and not throttle_detected:
-                        self.record_gap(ticker, target_date, reason=status)
-
-                if i < len(deferred_queue) - 1:
+                if i < len(deferred_brokers) - 1:
                     time.sleep(random.uniform(DELAY_MIN, DELAY_MAX))
+
+        if aborted:
+            self.last_batch_aborted = True
+            return False
+
+        after_cnt, cur_active = self._get_date_coverage(norm_date)
+        denom = cur_active or active_vol
+        coverage_pct = (after_cnt / denom * 100) if denom > 0 else 0.0
 
         logger.info("═══════════════════════════════════════════")
         logger.info(
-            f"  🕷️ BATCH SELESAI | ✅ {success_count}/{total_targets}"
+            f"  ✅ [Broker-Centric] {norm_date} selesai: {success_brokers}/{total_brokers} broker, "
+            f"{total_rows_saved} baris, coverage {after_cnt}/{denom} ({coverage_pct:.1f}%)"
         )
         logger.info("═══════════════════════════════════════════")
-        if aborted_by_outage:
-            self.last_batch_aborted = True
-            return False
-        return True
+
+        if (denom > 0 and (after_cnt / denom) >= MIN_COVERAGE_RATIO) or (TEST_MODE and has_any_success):
+            self.clear_date_gaps(norm_date)
+        elif has_any_success:
+            self.record_gap("__DAY_SWEEP__", norm_date, reason="partial_sweep")
+
+        self.dates_processed_this_run += 1
+        remaining_dates = self.get_pending_dates()
+        return bool(remaining_dates) and (self.dates_processed_this_run < MAX_DATES_PER_RUN)
 
 
 def run_harvester(daemon_mode: bool = True) -> dict:
     """
     Entry point harvester.
     - daemon_mode=True: loop terus sampai manual stop
-    - daemon_mode=False: loop sampai semua data sinkron, lalu berhenti (Auto-Sync)
+    - daemon_mode=False: loop sampai semua data pending sinkron (atau batas aman tercapai)
     Returns dict berisi status ('completed' / 'aborted_outage' / 'error') dan list touched_dates.
     """
     harvester = BatchHarvester()
     mode_str = "Daemon" if daemon_mode else "Auto-Sync"
     logger.info(f"🚀 Harvester Started (Mode: {mode_str})")
+    if not TEST_MODE:
+        harvester.heal_mass_gap_dates()
 
     last_archive_time = time.time()
     while True:
@@ -328,7 +524,7 @@ def run_harvester(daemon_mode: bool = True) -> dict:
                         )
                         return {
                             "status": "aborted_outage",
-                            "touched_dates": sorted(harvester.touched_dates)
+                            "touched_dates": sorted(harvester.touched_dates),
                         }
                     logger.warning(f"💤 Circuit breaker aktif. Istirahat {REST_INTERVAL}s sebelum cek ulang...")
                     time.sleep(REST_INTERVAL)
@@ -345,11 +541,13 @@ def run_harvester(daemon_mode: bool = True) -> dict:
                     logger.info("🏁 Harvester Auto-Sync selesai.")
                     return {
                         "status": "completed",
-                        "touched_dates": sorted(harvester.touched_dates)
+                        "touched_dates": sorted(harvester.touched_dates),
                     }
 
                 logger.info(f"💤 Semua sinkron. Istirahat {REST_INTERVAL}s...")
                 time.sleep(REST_INTERVAL)
+                harvester.session_dates_attempted.clear()
+                harvester.dates_processed_this_run = 0
             else:
                 if time.time() - last_archive_time > 4 * 3600:
                     try:
@@ -358,14 +556,14 @@ def run_harvester(daemon_mode: bool = True) -> dict:
                     except Exception as e:
                         logger.error(f"❌ Fallback archiver gagal: {e}")
 
-                logger.info(f"⏳ Cooldown {COOLDOWN_BATCH}s sebelum batch berikutnya...")
+                logger.info(f"⏳ Cooldown {COOLDOWN_BATCH}s sebelum tanggal berikutnya...")
                 time.sleep(COOLDOWN_BATCH)
 
         except KeyboardInterrupt:
             logger.info("🛑 Harvester dihentikan manual.")
             return {
                 "status": "interrupted",
-                "touched_dates": sorted(harvester.touched_dates)
+                "touched_dates": sorted(harvester.touched_dates),
             }
         except Exception as e:
             logger.error(f"❌ Fatal error: {e}")
@@ -373,7 +571,7 @@ def run_harvester(daemon_mode: bool = True) -> dict:
             if not daemon_mode:
                 return {
                     "status": "error",
-                    "touched_dates": sorted(harvester.touched_dates)
+                    "touched_dates": sorted(harvester.touched_dates),
                 }
             time.sleep(300)
 
