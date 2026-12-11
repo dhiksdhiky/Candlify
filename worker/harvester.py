@@ -44,7 +44,7 @@ logger = logging.getLogger("Harvester")
 
 # ── Konfigurasi Pacing Aman & Batas Keamanan Akun ───────────
 MAX_DATES_PER_RUN = 4 if not TEST_MODE else 1
-MIN_COVERAGE_RATIO = 0.90
+MIN_COVERAGE_RATIO = 0.99
 SHADOW_EMPTY_THRESHOLD = 8
 DELAY_MIN = 2.0 if not TEST_MODE else 0.3
 DELAY_MAX = 4.0 if not TEST_MODE else 0.8
