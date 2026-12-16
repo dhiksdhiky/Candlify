@@ -232,7 +232,8 @@ def get_daily_foreign_insight(target_date: Optional[str] = None) -> Dict[str, An
                 ).fetchall()
                 prev_close_map = {str(r[0]): float(r[1] or 0.0) for r in prev_rows}
 
-            # Hitung MA20 seluruh emiten pada eff_date (1 query agregasi super cepat)
+            # Hitung MA20 seluruh emiten pada eff_date (1 query agregasi cepat)
+            min_ma_days = min(15, max(5, len(recent_dates)))
             ma20_rows = conn.execute(
                 text("""
                     SELECT ticker, AVG(CAST(close AS FLOAT)) AS ma20, COUNT(*) AS cnt
@@ -242,7 +243,7 @@ def get_daily_foreign_insight(target_date: Optional[str] = None) -> Dict[str, An
                 """),
                 {"start_d": start_20d, "end_d": eff_date},
             ).fetchall()
-            ma20_map = {str(r[0]): float(r[1] or 0.0) for r in ma20_rows if int(r[2] or 0) >= 5}
+            ma20_map = {str(r[0]): float(r[1] or 0.0) for r in ma20_rows if int(r[2] or 0) >= min_ma_days}
 
             advancers = 0
             decliners = 0
@@ -272,9 +273,9 @@ def get_daily_foreign_insight(target_date: Optional[str] = None) -> Dict[str, An
                     unchanged += 1
 
                 ma20_val = ma20_map.get(tkr)
-                if ma20_val and ma20_val > 0:
+                if vol > 0 and ma20_val and ma20_val > 0:
                     total_ma20 += 1
-                    if cl >= ma20_val:
+                    if cl > ma20_val:
                         above_ma20 += 1
 
                 if f_net != 0:

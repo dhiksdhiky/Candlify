@@ -316,6 +316,17 @@ class TestCloudflareResilienceAndAutoGap:
             assert payload["data"][0]["StockCode"] == "BBRI"
             assert mock_browser.called
 
+    def test_layer1b_proxy_normalization_and_error_formatting(self):
+        from worker.sync_idx_daily import _normalize_chrome_proxy, _format_short_error
+
+        assert _normalize_chrome_proxy("socks5h://127.0.0.1:40000") == "socks5://127.0.0.1:40000"
+        assert _normalize_chrome_proxy("socks4a://127.0.0.1:1080") == "socks4://127.0.0.1:1080"
+        assert _normalize_chrome_proxy("http://127.0.0.1:8080") == "http://127.0.0.1:8080"
+        assert _normalize_chrome_proxy(None) is None
+
+        assert _format_short_error(RuntimeError("\n\n  Connection timed out\nmore")) == "RuntimeError: Connection timed out"
+        assert _format_short_error(ValueError("")) == "ValueError"
+
     def test_detect_and_fill_idx_gaps_identifies_yahoo_fallback_and_missing_weekdays(self):
         from worker.sync_idx_daily import detect_and_fill_idx_gaps
 

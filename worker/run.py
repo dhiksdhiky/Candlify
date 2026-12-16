@@ -29,7 +29,7 @@ logging.getLogger("yfinance").setLevel(logging.CRITICAL)
 logging.getLogger("peewee").setLevel(logging.CRITICAL)
 logging.getLogger("urllib3").setLevel(logging.WARNING)
 
-from db_config import setup_tables, TEST_MODE
+from db_config import setup_tables, refresh_daily_sync_stats, TEST_MODE
 
 # ── Setup Logging ───────────────────────────────────────────
 logging.basicConfig(
@@ -124,13 +124,11 @@ def main():
             logger.error(f"❌ Pipeline fallback crash: {e}")
             pipeline_success = False
 
-    # ── Step 2b: Pre-Breakout Scanner (Initial Pass setelah Harga & Flow Masuk) ──
-    if not daemon_mode and not pipeline_only and not harvester_only and pipeline_success:
+    if not harvester_only and pipeline_success:
         try:
-            from scanner_bali import run_scanner
-            run_scanner(touched_dates=idx_gaps_filled)
+            refresh_daily_sync_stats(idx_gaps_filled or None)
         except Exception as e:
-            logger.warning(f"⚠️ Initial Scanner pass gagal: {e}")
+            logger.warning(f"⚠️ Refresh daily_sync_stats pasca-sync dilewati: {e}")
 
     # ── Step 3: Harvester BrokSum ───────────────────────────
     harvester_success = True
@@ -165,15 +163,6 @@ def main():
         except Exception as e:
             logger.error(f"❌ Scanner crash: {e}")
             scanner_success = False
-
-    # ── Step 6: AI Daily Quant Analyst (Gemini 4 Neon/Hydrogen) ──
-    if not daemon_mode and not pipeline_only:
-        try:
-            from ai_analyst import run_ai_analyst
-            ai_res = run_ai_analyst()
-            logger.info(f"🤖 AI Daily Analyst: {ai_res.get('status')} (tanggal={ai_res.get('date') or '-'}, model={ai_res.get('model_used') or '-'})")
-        except Exception as e:
-            logger.warning(f"⚠️ AI Daily Analyst dilewati karena error non-fatal: {e}")
 
     if not pipeline_success:
         logger.error("⚠️ Peringatan: Pipeline sempat gagal sebelumnya (lihat log di atas).")

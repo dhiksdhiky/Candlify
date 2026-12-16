@@ -48,6 +48,14 @@ TICKER_LIMIT = None if not TEST_MODE else 10  # None = semua ticker
 JKT_TZ = pytz.timezone('Asia/Jakarta')
 
 
+def _to_num(v):
+    """Konversi nilai numerik pandas/numpy ke float Python (NaN → None) agar aman untuk psycopg2."""
+    try:
+        return None if v is None or pd.isna(v) else float(v)
+    except (TypeError, ValueError):
+        return None
+
+
 def get_tickers() -> list:
     """Ambil daftar ticker dari database. Fallback ke CSV jika kosong (TEST_MODE)."""
     tickers = []
@@ -311,22 +319,72 @@ def run_pipeline():
             time.sleep(BATCH_SLEEP)
 
     # ── Bulk UPSERT ─────────────────────────────────────────
+    # Guard integritas: baris yang sudah berisi data RESMI BEI (frequency > 0) TIDAK boleh
+    # ditimpa OHLCV Yahoo. Tanpa guard ini, Auto-Gap Detector (yang menilai frequency > 0
+    # sebagai "sudah resmi") tidak akan pernah menambal ulang baris yang tertimpa Yahoo.
     if all_data:
         total_rows = len(all_data)
         logger.info(f"💾 Bulk UPSERT {total_rows} baris ke database...")
+        t_upsert = time.time()
         try:
-            with engine.connect() as conn:
-                with conn.begin():
-                    upsert_sql = text("""
+            upserted_fast = False
+            if get_dialect() == "postgresql":
+                raw_conn = None
+                try:
+                    from psycopg2.extras import execute_values
+                    raw_conn = engine.raw_connection()
+                    cursor = raw_conn.cursor()
+                    fast_sql = """
                         INSERT INTO harga_saham (ticker, tanggal, open, high, low, close, volume)
-                        VALUES (:ticker, :tanggal, :open, :high, :low, :close, :volume)
+                        VALUES %s
                         ON CONFLICT (ticker, tanggal) DO UPDATE SET
                             open = EXCLUDED.open, high = EXCLUDED.high,
                             low = EXCLUDED.low, close = EXCLUDED.close,
                             volume = EXCLUDED.volume
-                    """)
-                    conn.execute(upsert_sql, all_data)
-            logger.debug(f"✅ Bulk UPSERT berhasil ({total_rows} baris).")
+                        WHERE COALESCE(harga_saham.frequency, 0) = 0
+                    """
+                    data_tuples = [
+                        (
+                            r["ticker"], r["tanggal"],
+                            _to_num(r["open"]), _to_num(r["high"]), _to_num(r["low"]), _to_num(r["close"]),
+                            int(_to_num(r["volume"]) or 0),
+                        )
+                        for r in all_data
+                    ]
+                    execute_values(cursor, fast_sql, data_tuples, page_size=1000)
+                    raw_conn.commit()
+                    upserted_fast = True
+                except Exception as pg_err:
+                    if raw_conn is not None:
+                        try:
+                            raw_conn.rollback()
+                        except Exception:
+                            pass
+                    logger.warning(f"⚠️ execute_values gagal ({pg_err}), fallback ke standard execute...")
+                finally:
+                    if raw_conn is not None:
+                        try:
+                            raw_conn.close()
+                        except Exception:
+                            pass
+
+            if not upserted_fast:
+                with engine.connect() as conn:
+                    with conn.begin():
+                        upsert_sql = text("""
+                            INSERT INTO harga_saham (ticker, tanggal, open, high, low, close, volume)
+                            VALUES (:ticker, :tanggal, :open, :high, :low, :close, :volume)
+                            ON CONFLICT (ticker, tanggal) DO UPDATE SET
+                                open = EXCLUDED.open, high = EXCLUDED.high,
+                                low = EXCLUDED.low, close = EXCLUDED.close,
+                                volume = EXCLUDED.volume
+                            WHERE COALESCE(harga_saham.frequency, 0) = 0
+                        """)
+                        conn.execute(upsert_sql, all_data)
+            logger.info(
+                f"✅ Bulk UPSERT selesai ({total_rows} baris, {time.time() - t_upsert:.1f}s"
+                f"{', fast execute_values' if upserted_fast else ''}). Baris resmi BEI dilindungi dari overwrite."
+            )
         except Exception as e:
             logger.error(f"❌ CRITICAL: Bulk UPSERT gagal: {e}")
             log_to_db("pipeline", "CRITICAL", f"Bulk UPSERT gagal: {e}")

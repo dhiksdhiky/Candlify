@@ -8,18 +8,23 @@ Menyediakan operasi data cloud untuk:
 - Pengaturan profil risiko & modal (Capital & Max Risk %)
 """
 
-import os
 import json
 import logging
 from datetime import datetime, timezone
 from typing import Dict, Any, List, Optional
-from sqlalchemy import create_engine, text
+from sqlalchemy import text
 from dotenv import load_dotenv
 
 load_dotenv()
 # Centralized DB engine & utils
-from lib.db import get_engine, get_db_engine
+from lib.db import get_engine
+from lib.metrics import is_valid_idx_tick
 from lib.utils import clean_symbol
+
+logger = logging.getLogger("CandlifyPortfolio")
+
+IDX_BUY_FEE = 0.0015
+IDX_SELL_FEE = 0.0025
 
 def _format_age(created_at: datetime) -> str:
     """Format human-readable age untuk review berkala watchlist."""
@@ -589,13 +594,21 @@ def get_all_trading_plans(status_filter: Optional[str] = None) -> List[Dict[str,
         distance_to_entry_pct = 0.0
 
         if status_val == "HOLDING":
-            unrealized_pnl = round((curr_price - entry_price) * total_shares, 2)
-            unrealized_pnl_pct = round(((curr_price - entry_price) / entry_price) * 100.0, 2)
+            net_curr = curr_price * (1.0 - IDX_SELL_FEE)
+            net_entry = entry_price * (1.0 + IDX_BUY_FEE)
+            unrealized_pnl = round((net_curr - net_entry) * total_shares, 2)
+            unrealized_pnl_pct = round(((net_curr - net_entry) / net_entry) * 100.0, 2)
             tp1_hit = curr_price >= tp1_price if tp1_price else False
             tp2_hit = curr_price >= r["tp2_price"] if r.get("tp2_price") else False
             sl_hit = curr_price <= sl_price if sl_price else False
         elif status_val == "ANTRI":
             distance_to_entry_pct = round(((curr_price - entry_price) / entry_price) * 100.0, 2)
+
+        tick_warning = not (
+            is_valid_idx_tick(entry_price)
+            and is_valid_idx_tick(sl_price)
+            and is_valid_idx_tick(tp1_price)
+        )
 
         items.append({
             "id": r["id"],
@@ -629,10 +642,41 @@ def get_all_trading_plans(status_filter: Optional[str] = None) -> List[Dict[str,
             "tp1_hit": tp1_hit,
             "tp2_hit": tp2_hit,
             "sl_hit": sl_hit,
-            "distance_to_entry_pct": distance_to_entry_pct
+            "distance_to_entry_pct": distance_to_entry_pct,
+            "tick_warning": tick_warning,
         })
 
     return items
+
+
+def get_portfolio_risk_summary(plans: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
+    """Hitung Portfolio Heat (% modal berisiko pada posisi aktif/antri) & sisa kas."""
+    if plans is None:
+        plans = get_all_trading_plans()
+    settings = get_risk_settings()
+    total_capital = float(settings.get("total_capital") or 100_000_000.0)
+
+    active = [p for p in plans if p.get("status") in ("HOLDING", "ANTRI")]
+    holding = [p for p in plans if p.get("status") == "HOLDING"]
+    closed = [p for p in plans if "CLOSED" in str(p.get("status") or "")]
+
+    total_open_risk = sum(float(p.get("risk_amount") or 0.0) for p in active)
+    invested_active = sum(float(p.get("total_invested") or 0.0) for p in active)
+    realized_total = sum(float(p.get("realized_pnl") or 0.0) for p in closed if p.get("realized_pnl") is not None)
+
+    effective_capital = max(1.0, total_capital + realized_total)
+    portfolio_heat_pct = round((total_open_risk / effective_capital) * 100.0, 2)
+    remaining_cash = round(effective_capital - invested_active, 2)
+
+    return {
+        "total_capital": total_capital,
+        "effective_capital": round(effective_capital, 2),
+        "total_open_risk": round(total_open_risk, 2),
+        "portfolio_heat_pct": portfolio_heat_pct,
+        "invested_active": round(invested_active, 2),
+        "remaining_cash": remaining_cash,
+        "holding_count": len(holding),
+    }
 
 
 def create_trading_plan(
@@ -658,27 +702,32 @@ def create_trading_plan(
     if tp1_price <= entry_price:
         raise ValueError("Harga TP1 harus lebih tinggi dari harga entry")
 
-    risk_per_share = entry_price - sl_price
-    reward_per_share = tp1_price - entry_price
-    rr_ratio = round(reward_per_share / risk_per_share, 2) if risk_per_share > 0 else 1.0
+    risk_per_share_net = (entry_price * (1.0 + IDX_BUY_FEE)) - (sl_price * (1.0 - IDX_SELL_FEE))
+    reward_per_share_net = (tp1_price * (1.0 - IDX_SELL_FEE)) - (entry_price * (1.0 + IDX_BUY_FEE))
+    rr_ratio = round(reward_per_share_net / risk_per_share_net, 2) if risk_per_share_net > 0 else 1.0
 
+    over_risk_warning = False
     if not lot_size or lot_size <= 0:
         settings = get_risk_settings()
         max_risk_rp = float(settings.get("risk_nominal") or 1000000.0)
         total_capital = float(settings.get("total_capital") or 100000000.0)
         max_exposure_pct = float(settings.get("max_exposure_pct") or 0.20)
 
-        # 1. Risk-based allocation
-        calc_lots = int(max_risk_rp / (risk_per_share * 100)) if risk_per_share > 0 else 1
-
-        # 2. Maximum capital exposure cap (default max 20% total equity per stock untuk proteksi gap-down ARB)
+        calc_lots = int(max_risk_rp / (risk_per_share_net * 100)) if risk_per_share_net > 0 else 1
         max_exposure_rp = total_capital * max_exposure_pct
         cap_lots = int(max_exposure_rp / (entry_price * 100)) if entry_price > 0 else calc_lots
 
-        # Dual-constraint: ambil yang terkecil antara toleransi risiko vs plafon eksposur
-        lot_size = max(1, min(calc_lots, cap_lots))
+        raw_lots = min(calc_lots, cap_lots)
+        if raw_lots < 1:
+            over_risk_warning = True
+        lot_size = max(1, raw_lots)
 
-    risk_amount = round(risk_per_share * lot_size * 100, 2)
+    risk_amount = round(risk_per_share_net * lot_size * 100, 2)
+    tick_warning = not (
+        is_valid_idx_tick(entry_price)
+        and is_valid_idx_tick(sl_price)
+        and is_valid_idx_tick(tp1_price)
+    )
 
     engine = get_engine()
     query = """
@@ -717,6 +766,8 @@ def create_trading_plan(
     return {
         "success": True,
         "message": f"Trading plan {clean_sym} berhasil dibuat ({lot_size} Lot, R:R 1:{rr_ratio})",
+        "over_risk_warning": over_risk_warning,
+        "tick_warning": tick_warning,
         "data": dict(row)
     }
 
@@ -782,16 +833,17 @@ def update_trading_plan(plan_id: int, updates: Dict[str, Any]) -> Dict[str, Any]
         sql_parts.append("notes = :notes")
         params["notes"] = updates["notes"] or ""
 
-    # Kalkulasi ulang risk_amount dan risk_reward_ratio jika ada perubahan entry, SL, TP1, atau Lot
+    # Kalkulasi ulang risk_amount dan risk_reward_ratio (net fee) jika ada perubahan entry, SL, TP1, atau Lot
     if any(k in updates for k in ["entry_price", "sl_price", "tp1_price", "lot_size"]):
         if new_sl is not None and new_entry > new_sl:
-            risk_per_share = new_entry - new_sl
-            risk_amt = round(risk_per_share * new_lot * 100, 2)
+            risk_per_share_net = (new_entry * (1.0 + IDX_BUY_FEE)) - (new_sl * (1.0 - IDX_SELL_FEE))
+            risk_amt = round(risk_per_share_net * new_lot * 100, 2)
             sql_parts.append("risk_amount = :risk_amount")
             params["risk_amount"] = risk_amt
 
             if new_tp1 is not None and new_tp1 > new_entry:
-                rr = round((new_tp1 - new_entry) / risk_per_share, 2)
+                reward_net = (new_tp1 * (1.0 - IDX_SELL_FEE)) - (new_entry * (1.0 + IDX_BUY_FEE))
+                rr = round(reward_net / max(1e-6, risk_per_share_net), 2)
                 sql_parts.append("risk_reward_ratio = :risk_reward_ratio")
                 params["risk_reward_ratio"] = rr
 
@@ -806,8 +858,10 @@ def update_trading_plan(plan_id: int, updates: Dict[str, Any]) -> Dict[str, Any]
         if new_status in ("CLOSED", "CLOSED_WIN", "CLOSED_LOSS", "CLOSED_BEP") or new_status.startswith("CLOSED"):
             exit_price = float(updates.get("exit_price") or curr.get("exit_price") or new_entry)
             shares = new_lot * 100
-            realized_pnl = round((exit_price - new_entry) * shares, 2)
-            realized_pnl_pct = round(((exit_price - new_entry) / new_entry) * 100.0, 2)
+            net_buy_cost = new_entry * (1.0 + IDX_BUY_FEE)
+            net_sell_rev = exit_price * (1.0 - IDX_SELL_FEE)
+            realized_pnl = round((net_sell_rev - net_buy_cost) * shares, 2)
+            realized_pnl_pct = round(((net_sell_rev - net_buy_cost) / net_buy_cost) * 100.0, 2)
 
             sql_parts.append("exit_price = :exit_price")
             sql_parts.append("realized_pnl = :realized_pnl")

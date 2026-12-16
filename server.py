@@ -38,16 +38,13 @@ from lib.bandarmologi import (
     get_historical_price_table,
     get_broker_daily_activity,
     get_broker_flow,
-    get_stock_market_intelligence
 )
-from lib.screener import get_screened_stocks, get_pre_breakout_signals, get_stock_board_map
+from lib.screener import get_screened_stocks, get_stock_board_map
 from lib.database_monitor import get_database_metrics, process_saham_excel, get_calendar_history
 from lib.daily_insight import get_daily_foreign_insight, get_multi_broker_insight
-from lib.pre_breakout_report import render_hybrid_pre_breakout_doc, get_ai_daily_report
+from lib.pre_breakout_report import render_hybrid_pre_breakout_doc
 from lib.portfolio import (
     get_all_watchlists,
-    add_to_watchlist,
-    update_watchlist_item,
     delete_from_watchlist,
     get_risk_settings,
     save_risk_settings,
@@ -58,24 +55,13 @@ from lib.portfolio import (
     get_stock_watchlists,
     sync_stock_watchlists,
     get_all_trading_plans,
+    get_portfolio_risk_summary,
     create_trading_plan,
     update_trading_plan,
     delete_trading_plan,
-    get_trading_plan_stats
 )
 
 # ── Pydantic Request Models ──────────────────────────────────
-class WatchlistCreateReq(BaseModel):
-    symbol: str
-    category: Optional[str] = "Breakout"
-    notes: Optional[str] = ""
-    target_entry: Optional[float] = None
-
-class WatchlistUpdateReq(BaseModel):
-    notes: Optional[str] = None
-    target_entry: Optional[float] = None
-    category: Optional[str] = None
-
 class StockWatchlistSyncReq(BaseModel):
     symbol: str
     categories: List[str] = Field(default_factory=list)
@@ -216,8 +202,12 @@ def api_history(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=result.get("error", "Data tidak ditemukan"))
 
     # P1 #5: Pasang Cache-Control untuk Vercel Edge / CDN Caching
-    # Jika data stale, TTL CDN 10 detik. Jika fresh, s-maxage=60s dan stale-while-revalidate=300s
-    if result.get("stale"):
+    # Jika BYOT token Stockbit dipakai, wajib private no-store agar data personal tidak bocor ke CDN publik!
+    if token:
+        response.headers["Cache-Control"] = "private, no-store"
+        response.headers["Vary"] = "Authorization, X-Stockbit-Token"
+        response.headers["X-Data-Status"] = "private"
+    elif result.get("stale"):
         response.headers["Cache-Control"] = "public, s-maxage=10, max-age=10"
         response.headers["X-Data-Status"] = "stale"
     else:
@@ -364,69 +354,21 @@ def api_broker_flow(
     response.headers["Cache-Control"] = "public, s-maxage=60, stale-while-revalidate=300"
     return result
 
-@app.get("/api/bandarmologi/intelligence")
-def api_market_intelligence(
-    response: Response,
-    symbol: str = Query(..., description="Kode saham (e.g. BBRI, GOTO)")
-):
-    """
-    Endpoint Market Intelligence BEI (Official IDX Data):
-    - Foreign Flow (1D, 5D, 20D)
-    - Trade Size (Whale vs Ritel)
-    - Pasar Nego (Crossing Saham)
-    - Notasi Khusus BEI & Tradeable Shares
-    """
-    try:
-        result = get_stock_market_intelligence(symbol=symbol)
-    except Exception as err:
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"Intelligence Error: {err}")
-
-    response.headers["Cache-Control"] = "public, s-maxage=60, stale-while-revalidate=120"
-    return result
-
 @app.get("/api/screen")
 def api_screen(
     response: Response,
-    preset: Optional[str] = Query("all", description="Filter preset: all, swing, breakout, vol_bb, oversold, bigcap"),
+    preset: Optional[str] = Query("all", description="Filter preset: all, pre_breakout, foreign_inflow, whale_footprint, breakout_20d"),
     search: Optional[str] = Query(None, description="Cari ticker atau nama perusahaan"),
-    sort: Optional[str] = Query("change_desc", description="Sorting: change_desc, change_asc, volume_desc, market_cap_desc, surge_desc, price_desc")
+    sort: Optional[str] = Query("change_desc", description="Sorting: change_desc, volume_desc, score_desc, foreign_desc, whale_desc, market_cap_desc")
 ):
     """
     Endpoint Screener Seluruh Saham BEI (880+ Emiten):
-    Mendukung filter preset strategi, pencarian real-time, dan sorting.
-    Super cepat & hemat kuota (< 1ms via cache in-memory).
+    Mendukung 4 preset utama, pencarian real-time, dan 6 sorting.
     """
     try:
         result = get_screened_stocks(preset=preset, search=search, sort=sort)
     except Exception as err:
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"Screener Error: {err}")
-
-    response.headers["Cache-Control"] = "public, s-maxage=60, stale-while-revalidate=120"
-    return result
-
-@app.get("/api/screener/pre-breakout")
-def api_screener_pre_breakout(
-    response: Response,
-    date: Optional[str] = Query(None, description="Tanggal sinyal (YYYY-MM-DD), default tanggal terbaru"),
-    min_score: int = Query(60, ge=0, le=100, description="Minimum skor kualitas sinyal (0-100)"),
-    limit: int = Query(50, ge=1, le=200, description="Jumlah maksimal sinyal")
-):
-    """
-    Endpoint Sinyal Pre-Breakout Base:
-    Mendeteksi saham yang sedang konsolidasi ketat dengan volume kering
-    dan konfirmasi akumulasi broker summary (Smart Money/HMB).
-    """
-    try:
-        result = get_pre_breakout_signals(target_date=date, min_score=min_score, limit=limit)
-    except Exception as err:
-        logger.error(f"Error in api_screener_pre_breakout: {err}", exc_info=True)
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"Pre-breakout error: {err}")
-
-    if not result.get("success", False):
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=result.get("error", "Gagal memuat sinyal pre-breakout dari database")
-        )
 
     response.headers["Cache-Control"] = "public, s-maxage=60, stale-while-revalidate=120"
     return result
@@ -443,40 +385,6 @@ def api_get_watchlist(
         return {"success": True, "count": len(items), "data": items}
     except Exception as err:
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"Gagal memuat watchlist: {err}")
-
-@app.post("/api/watchlist", dependencies=[Depends(verify_mutation_auth)])
-def api_add_watchlist(payload: WatchlistCreateReq):
-    """Tambah saham ke watchlist."""
-    try:
-        res = add_to_watchlist(
-            symbol=payload.symbol,
-            category=payload.category or "Breakout",
-            notes=payload.notes or "",
-            target_entry=payload.target_entry
-        )
-        return res
-    except ValueError as val_err:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(val_err))
-    except Exception as err:
-        logger.error(f"Error in api_add_watchlist: {err}", exc_info=True)
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Gagal menambahkan ke watchlist")
-
-@app.put("/api/watchlist/{item_id}", dependencies=[Depends(verify_mutation_auth)])
-def api_update_watchlist(item_id: int, payload: WatchlistUpdateReq):
-    """Update catatan atau target entry watchlist item."""
-    try:
-        res = update_watchlist_item(
-            item_id=item_id,
-            notes=payload.notes,
-            target_entry=payload.target_entry,
-            category=payload.category
-        )
-        return res
-    except ValueError as val_err:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(val_err))
-    except Exception as err:
-        logger.error(f"Error in api_update_watchlist: {err}", exc_info=True)
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Gagal memperbarui watchlist")
 
 @app.delete("/api/watchlist/{item_id}", dependencies=[Depends(verify_mutation_auth)])
 def api_delete_watchlist(item_id: int):
@@ -599,23 +507,14 @@ def api_save_risk_settings(payload: RiskSettingsReq):
 
 @app.get("/api/trading-plans")
 def api_get_trading_plans(status_param: Optional[str] = Query(None, alias="status", description="Filter status: ALL, ANTRI, HOLDING, CLOSED")):
-    """Ambil seluruh trading plan dengan status live."""
+    """Ambil seluruh trading plan dengan status live dan ringkasan risiko portofolio."""
     try:
         items = get_all_trading_plans(status_filter=status_param)
-        return {"success": True, "count": len(items), "data": items}
+        summary = get_portfolio_risk_summary(items)
+        return {"success": True, "count": len(items), "data": items, "summary": summary}
     except Exception as err:
         logger.error(f"Error in api_get_trading_plans: {err}", exc_info=True)
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Gagal memuat trading plan")
-
-@app.get("/api/trading-plans/stats")
-def api_get_trading_plan_stats():
-    """Ambil ringkasan performa dan portofolio swing trading."""
-    try:
-        stats_data = get_trading_plan_stats()
-        return stats_data
-    except Exception as err:
-        logger.error(f"Error in api_get_trading_plan_stats: {err}", exc_info=True)
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Gagal memuat statistik trading plan")
 
 @app.post("/api/trading-plans", dependencies=[Depends(verify_mutation_auth)])
 def api_create_trading_plan(payload: PlanCreateReq):
@@ -686,8 +585,8 @@ def api_database_calendar(month: str = Query(...)):
         logger.error(f"Error in api_database_calendar: {err}", exc_info=True)
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Gagal memuat kalender")
 
-@app.get("/api/database/daily-insight")
-def api_database_daily_insight(
+@app.get("/api/market/daily-insight")
+def api_market_daily_insight(
     response: Response,
     date: Optional[str] = Query(None, description="Tanggal bursa (YYYY-MM-DD), default tanggal terbaru")
 ):
@@ -701,11 +600,11 @@ def api_database_daily_insight(
     except HTTPException:
         raise
     except Exception as err:
-        logger.error(f"Error in api_database_daily_insight: {err}", exc_info=True)
+        logger.error(f"Error in api_market_daily_insight: {err}", exc_info=True)
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Gagal memuat daily insight")
 
-@app.get("/api/database/broker-radar")
-def api_database_broker_radar(
+@app.get("/api/market/broker-radar")
+def api_market_broker_radar(
     response: Response,
     date: Optional[str] = Query(None, description="Tanggal akhir bursa (YYYY-MM-DD)"),
     brokers: str = Query("AK,BK", description="Kode broker dipisah koma (misal AK,BK,ZP)"),
@@ -723,7 +622,7 @@ def api_database_broker_radar(
     except HTTPException:
         raise
     except Exception as err:
-        logger.error(f"Error in api_database_broker_radar: {err}", exc_info=True)
+        logger.error(f"Error in api_market_broker_radar: {err}", exc_info=True)
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Gagal memuat broker radar")
 
 @app.post("/api/database/upload", dependencies=[Depends(verify_mutation_auth)])
@@ -740,11 +639,6 @@ def api_database_upload(file: UploadFile = File(...)):
     except Exception as err:
         logger.error(f"Error in api_database_upload: {err}", exc_info=True)
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Gagal memproses file Excel")
-
-@app.get("/api/stock")
-def api_stock_alias(action: Optional[str] = Query("health")):
-    """Alias endpoint kompatibilitas stock engine."""
-    return get_database_metrics()
 
 @app.get("/api/docs")
 def api_list_docs():
@@ -797,38 +691,6 @@ def api_list_docs():
         })
         
     return {"success": True, "total": len(docs_list), "docs": docs_list}
-
-@app.get("/api/docs/bandarmology")
-def api_get_bandarmology_doc():
-    """Mengembalikan isi dokumen panduan Pre-Breakout & Bandarmologi dalam format Markdown (Legacy)."""
-    doc_path = os.path.join(BASE_DIR, "docs", "BANDARMOLOGY_PRE_BREAKOUT.md")
-    if not os.path.exists(doc_path):
-        raise HTTPException(status_code=404, detail="Dokumen panduan tidak ditemukan")
-    try:
-        with open(doc_path, "r", encoding="utf-8") as f:
-            content = f.read()
-        return {
-            "success": True,
-            "title": "Buku Panduan Pre-Breakout & Bandarmology",
-            "markdown": content
-        }
-    except Exception as err:
-        raise HTTPException(status_code=500, detail=f"Gagal membaca dokumen: {err}")
-
-@app.get("/api/reports/ai-daily")
-def api_get_ai_daily_report(
-    response: Response,
-    date: Optional[str] = Query(None, description="Tanggal laporan AI (YYYY-MM-DD), default terbaru")
-):
-    """Ambil laporan analisis AI harian lengkap & daftar tanggal arsip dari Neon DB."""
-    try:
-        res = get_ai_daily_report(report_date=date)
-        response.headers["Cache-Control"] = "public, s-maxage=120, stale-while-revalidate=300"
-        return res
-    except Exception as err:
-        logger.error(f"Error in api_get_ai_daily_report: {err}", exc_info=True)
-        raise HTTPException(status_code=500, detail=f"Gagal memuat laporan AI: {err}")
-
 
 @app.get("/api/docs/{slug}")
 def api_get_doc_by_slug(slug: str):

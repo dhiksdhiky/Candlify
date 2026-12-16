@@ -58,16 +58,9 @@ def test_market_intelligence_bbri():
 
 
 def test_api_market_intelligence_endpoint():
-    """Verifikasi endpoint GET /api/bandarmologi/intelligence."""
+    """Verifikasi endpoint legacy /api/bandarmologi/intelligence sudah dihapus (404)."""
     resp = client.get("/api/bandarmologi/intelligence?symbol=BBRI")
-    assert resp.status_code == 200
-    data = resp.json()
-    assert data["success"] is True
-    assert data["symbol"] == "BBRI"
-    assert "foreign_flow" in data
-    assert "trade_size" in data
-    assert "pasar_nego" in data
-    assert "emiten_info" in data
+    assert resp.status_code == 404
 
 
 def test_api_bandarmologi_enrichment():

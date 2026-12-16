@@ -4,10 +4,10 @@ import requests
 import tempfile
 import zipfile
 import logging
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from sqlalchemy import text
 
-from db_config import engine, today_jkt, get_dialect, GAP_EXCLUDE_SQL
+from db_config import engine, today_jkt, get_dialect
 
 logger = logging.getLogger("Archiver")
 
@@ -171,6 +171,13 @@ def archive_and_delete_old_data():
 
     if not candidate_months:
         logger.info("ℹ️ Tidak ada bulan lampau yang perlu diarsipkan.")
+        try:
+            cutoff_60d = datetime.now(timezone.utc) - timedelta(days=60)
+            with engine.begin() as clean_conn:
+                clean_conn.execute(text("DELETE FROM bot_error_logs WHERE timestamp < :c"), {"c": cutoff_60d})
+                clean_conn.execute(text("DELETE FROM harvester_gaps WHERE last_attempt < :c"), {"c": cutoff_60d})
+        except Exception as clean_err:
+            logger.warning(f"⚠️ Cleanup log/gap lama gagal: {clean_err}")
         return True
 
     logger.info(f"📋 Bulan kandidat arsip (OLDEST -> NEWEST): {candidate_months}")
@@ -185,26 +192,46 @@ def archive_and_delete_old_data():
             logger.error(f"❌ Format bulan invalid {m}: {e}")
             continue
 
-        # 2. Ambil data dengan koneksi singkat (segera ditutup sebelum kirim ke Telegram)
+        # 2. Gate kelengkapan broker-centric per tanggal bursa + ambil data
         gap_threshold = today - timedelta(days=30)
-        gate_sql = text(f"""
-            SELECT 1 FROM harga_saham h
-            WHERE h.tanggal >= :month_start AND h.tanggal < :next_month_start
-            AND h.volume > 0
-            AND NOT EXISTS (
-                SELECT 1 FROM broker_summary b
-                WHERE b.ticker = h.ticker AND b.date = h.tanggal
-            )
-            AND {GAP_EXCLUDE_SQL}
-            LIMIT 1
+        gate_sql = text("""
+            SELECT
+                h_agg.dt,
+                h_agg.active_vol,
+                COALESCE(b_agg.broksum_cnt, 0) AS broksum_cnt
+            FROM (
+                SELECT h.tanggal AS dt, SUM(CASE WHEN h.volume > 0 THEN 1 ELSE 0 END) AS active_vol
+                FROM harga_saham h
+                WHERE h.tanggal >= :month_start AND h.tanggal < :next_month_start
+                GROUP BY h.tanggal
+            ) h_agg
+            LEFT JOIN (
+                SELECT b.date AS dt, COUNT(DISTINCT b.ticker) AS broksum_cnt
+                FROM broker_summary b
+                WHERE b.date >= :month_start AND b.date < :next_month_start
+                GROUP BY b.date
+            ) b_agg ON h_agg.dt = b_agg.dt
+            WHERE h_agg.active_vol > 0
+              AND NOT EXISTS (
+                  SELECT 1 FROM harvester_gaps g
+                  WHERE g.ticker = '__DAY_SWEEP__'
+                    AND g.date = h_agg.dt
+                    AND g.attempts >= 3
+                    AND g.last_attempt > :gap_threshold
+              )
         """)
 
         with engine.connect() as conn:
-            has_pending = conn.execute(gate_sql, {
+            gate_rows = conn.execute(gate_sql, {
                 "month_start": month_start,
                 "next_month_start": next_month_start,
                 "gap_threshold": gap_threshold
-            }).scalar() is not None
+            }).fetchall()
+            has_pending = any(
+                (int(r[2] or 0) / int(r[1])) < 0.99
+                for r in gate_rows
+                if int(r[1] or 0) > 0
+            )
 
             # Ambil data kedua tabel (harga_saham menyertakan seluruh kolom baru BEI)
             df_h = pd.read_sql_query(
@@ -263,6 +290,15 @@ def archive_and_delete_old_data():
                 f"⚠️ Gagal arsipkan bulan {m} (harga_ok={ok_h}, broksum_ok={ok_b}). "
                 f"Data TIDAK dihapus agar bisa di-retry pada run berikutnya."
             )
+
+    # 5. Cleanup bot_error_logs & harvester_gaps yang berusia > 60 hari
+    try:
+        cutoff_60d = datetime.now(timezone.utc) - timedelta(days=60)
+        with engine.begin() as clean_conn:
+            clean_conn.execute(text("DELETE FROM bot_error_logs WHERE timestamp < :c"), {"c": cutoff_60d})
+            clean_conn.execute(text("DELETE FROM harvester_gaps WHERE last_attempt < :c"), {"c": cutoff_60d})
+    except Exception as clean_err:
+        logger.warning(f"⚠️ Cleanup log/gap lama gagal: {clean_err}")
 
     return True
 

@@ -9,71 +9,72 @@ Candlify V2 adalah platform analisis saham Bursa Efek Indonesia (BEI/IDX) modern
 ```text
 Candlify V2/
 ├── api/
-│   ├── index.py              # Vercel Serverless Function entrypoint
-│   └── history.py            # Backward-compatibility endpoint shim
+│   └── index.py              # Vercel Serverless Function entrypoint
 ├── docs/
 │   ├── 01_PANDUAN_CANDLIFY_PWA.md
-│   ├── 02_TEORI_BANDARMOLOGI_MIKROSTRUKTUR.md
-│   └── 03_SOP_STRATEGI_PRE_BREAKOUT.md
+│   └── 02_STRATEGI_DAN_KINERJA_PRE_BREAKOUT.md
 ├── lib/
 │   ├── db.py                 # Unified thread-safe SQLAlchemy connection pool
 │   ├── utils.py              # Shared timezone, ticker validation & TTL helpers
-│   ├── history.py            # Hybrid candlestick engine (Neon DB + Yahoo + Stockbit BYOT)
+│   ├── metrics.py            # Shared IDX tick, VWAP, HMB & HHI/AAR calculations
+│   ├── history.py            # Auto-Hybrid 1D (Neon DB + Yahoo live) & intraday engine
 │   ├── bandarmologi.py       # HMB, Foreign Flow, Whale Trade Size & Broksum engine
-│   ├── screener.py           # Multi-preset scanner (Pre-Breakout V2, Foreign Inflow, Whale)
-│   ├── portfolio.py          # Watchlist CRUD, risk profile & trading plan journaling
-│   └── database_monitor.py   # Glory Engine sync calendar & atomic master emiten upsert
+│   ├── screener.py           # 4-preset scanner (Pre-Breakout V2, Foreign, Whale, Breakout 20D)
+│   ├── portfolio.py          # Watchlist CRUD, fee-aware Trading Plan & Portfolio Heat
+│   ├── pre_breakout_report.py# Read-only scorecard renderer (Open T+1 + Expectancy R)
+│   └── database_monitor.py   # Sync calendar heatmap & atomic master emiten upsert
 ├── public/
-│   ├── index.html            # Single Page Application (PWA UI)
-│   ├── css/style.css         # Modern dark-theme desktop & mobile responsive styling
-│   ├── js/chart.js           # KLineCharts integration, order flow sheet, modal handlers
-│   ├── js/marked.min.js      # Offline-capable Markdown documentation renderer
-│   └── sw.js                 # Service worker caching strategy (PWA v2.5.0)
+│   ├── index.html            # 4-Tab PWA UI (Market, Screener, Portfolio, Settings + Chart)
+│   ├── css/style.css         # Compact dark-theme mobile-first styling
+│   ├── js/chart.js           # Lazy KLineCharts v9, Order Flow sheet & + Plan handoff
+│   ├── js/marked.min.js      # Offline Markdown documentation renderer
+│   └── sw.js                 # Service worker caching strategy (PWA v2.6.0)
+├── scripts/
+│   └── compare_v1_v2.py      # Offline V1 vs V2 signal evaluator (Open T+1 + R-multiple)
 ├── worker/
-│   ├── run.py                # Pipeline (Layer 1 IDX + Layer 2 YF) + Harvester + Scanner
-│   ├── sync_idx_daily.py     # Layer 1 All-in-One Official IDX Trading Summary engine
-│   ├── pipeline.py           # Layer 2 Daily OHLCV fallback via yfinance & IHSG calendar
-│   ├── scanner_bali.py       # Institutional Pre-Breakout Base V2 quantitative scanner
+│   ├── run.py                # Pipeline + Harvester + Scanner + daily_sync_stats refresh
+│   ├── sync_idx_daily.py     # Layer 1 Official IDX Trading Summary engine
+│   ├── sync_daftar_saham.py  # Master emiten sync utility
+│   ├── pipeline.py           # Layer 2 Daily OHLCV fallback via yfinance
+│   ├── scanner_bali.py       # Institutional Pre-Breakout Base V2 scanner (ADT20 & FCA gates)
 │   ├── harvester.py          # Broker summary scraper & circuit breaker
-│   ├── scraper.py            # IndoPremier parser with upsert
+│   ├── scraper.py            # IndoPremier parser
 │   ├── archiver.py           # Telegram monthly backup & rolling retention cleaner
-│   ├── sync_seed.py          # Local SQLite seed builder from production Neon DB
+│   ├── sync_seed.py          # Local SQLite seed builder
 │   ├── db_config.py          # Shared DB setup & auto schema migration
 │   └── schema.sql            # DDL database reference (PostgreSQL / Neon)
-├── server.py                 # FastAPI application & API endpoints
+├── server.py                 # FastAPI application & lean API endpoints
 ├── CHANGELOG.md              # Release history & changelog
 ├── test_*.py                 # Pytest automated test suite
 └── vercel.json               # Serverless deployment configuration
 ```
 
 ### ⚡ Komponen Utama
-1. **Frontend PWA:** Vanilla JS + KLineCharts v9 + Service Worker (`candlify-v2-2.5.0`) untuk visualisasi kanvas cepat di desktop & smartphone, lengkap dengan pembaca dokumentasi offline.
-2. **Backend API:** FastAPI dengan GZip compression, non-blocking sync threadpool, bounded FIFO memory cache, dan CDN caching headers.
-3. **Database:** Neon PostgreSQL Cloud (Free Tier) dengan auto-reconnect, pre-ping, connection recycling, dan fallback otomatis ke `worker/local_candlify.db` (SQLite).
-4. **Data Worker:** GitHub Actions cron runner (Senin-Jumat 18:17 WIB) yang mengeksekusi Layer 1 Official IDX Engine (fallback ke Layer 2 Yahoo Finance), harvesting broker summary, kalkulasi sinyal *Institutional Pre-Breakout V2*, dan auto-archive ke Telegram.
+1. **Frontend PWA:** Vanilla JS + lazy-initialized KLineCharts v9 + Service Worker (`candlify-v2-2.6.0`) dalam layout 4-tab (*Market, Screener, Portfolio, Settings*) dengan pembaca dokumentasi offline.
+2. **Backend API:** FastAPI dengan GZip compression, non-blocking sync threadpool, bounded FIFO cache, CDN caching headers (`/api/market/*`, `/api/screen`, `/api/trading-plans` + Portfolio Heat summary).
+3. **Database:** Neon PostgreSQL Cloud dengan *denormalized* `daily_sync_stats`, indeks tanggal/ticker, serta `TEST_MODE=true` SQLite WAL untuk unit test offline.
+4. **Data Worker:** GitHub Actions cron runner (Senin-Jumat 18:17 WIB) yang mengeksekusi Layer 1 Official IDX Engine, Layer 2 Yahoo fallback, broker summary harvesting, Pre-Breakout Base V2 scanner, dan Telegram archiver.
 
 ---
 
 ## 🚀 Fitur Unggulan
 
-- **Hybrid Multi-Timeframe Candlestick:**
-  - `1D`: 100% konsisten ditarik instan dari Neon PostgreSQL (atau pilihan feed Yahoo Finance).
-  - `1m, 5m, 15m, 1h, 4h`: Real-time streaming via Yahoo Finance dengan auto-resample 4 jam (TradingView aligned).
-  - `1m Intraday BYOT`: Opsional via Stockbit Exodus API token user.
-- **Bandarmologi & Official Market Intelligence Engine:**
-  - **HMB (Harga Modal Bandar):** Rata-rata tertimbang *Net-Inventory* akumulator top broker.
-  - **Foreign Flow (1D, 5D, 20D):** Pelacakan arus dana asing resmi BEI menggunakan estimasi VWAP harian (`Value / Volume`).
-  - **Whale Footprint & Pasar Nego:** Deteksi lonjakan *Lot per Trade* (`whale_ratio >= 1.5x`) dan transaksi crossing pasar negosiasi ($\ge \text{Rp } 10\text{ Miliar}$ atau $\ge 1\%$ *listed shares*).
-  - **Broker Summary Side-by-Side:** Perbandingan simetris Top Buyers vs Top Sellers dengan rentang multi-horizon (`1D` hingga `6M`).
-- **IDX Stock Screener & Institutional Pre-Breakout V2:**
-  - Batch scan 880+ saham IDX (< 1ms in-memory cache).
-  - Preset strategi: *🎯 Pre-Breakout Base V2 (Dominance, AAR, CLV 3D, Up/Down Vol Ratio, Pocket Pivot), 🌐 Foreign Inflow, 🐳 Whale Footprint, Swing, Breakout, Vol + BB, Oversold Rebound, Big Cap Leaders*.
-- **Risk Management & Trading Plan:**
-  - Auto position-sizing (kalkulasi lot otomatis berdasarkan profil risiko modal + referensi HMB langsung di kalkulator).
-  - Live tracking unrealized PnL, target price hit, dan trailing stop status.
-- **Database & Sync Monitor:**
-  - Kalender heatmap sinkronisasi per bulan (rolling 7 bulan) mencakup indikator **Harga, Broksum, dan IDX Official**.
-  - Master emiten upload langsung dari file Excel resmi IDX dengan *atomic upsert* yang menjaga keutuhan `tradeable_shares` dan `notasi_khusus`.
+- **Auto-Hybrid Multi-Timeframe Candlestick:**
+  - `1D`: Otomatis menggabungkan arsip resmi Neon PostgreSQL dengan candle hari ini dari Yahoo Finance pada hari & jam bursa tanpa toggle manual.
+  - `5m, 15m, 1h, 4h, 1w`: Streaming via Yahoo Finance dengan auto-resample 4 jam.
+  - `1m Intraday BYOT`: Opsional via Stockbit Exodus API token (`Cache-Control: private, no-store`).
+- **Bandarmologi & Official Market Intelligence Engine (`lib/metrics.py`):**
+  - **HMB (Harga Modal Bandar):** VWAP *Net-Inventory* akumulator teratas dengan penanda `hmb_nego_distorted`.
+  - **Foreign Flow (1D, 5D, 20D):** Arus dana asing resmi BEI menggunakan VWAP harian (`Value / Volume`).
+  - **Whale Footprint & Pasar Nego Inline:** Rasio *Lot per Trade* vs baseline 20D berbobot volume dan panel accordion crossing pasar negosiasi.
+  - **Daily Market Insight (`/api/market/*`):** Net Foreign BEI, Market Breadth, tren 20 hari, dan Multi-Broker Radar 1D/5D/20D dengan pemilih tanggal.
+- **IDX Stock Screener & Pre-Breakout V2 (4 Preset Inti + 6 Sort):**
+  - Preset: *🎯 Pre-Breakout Base V2 (badge `Late +X%`), 🌐 Foreign Inflow, 🐳 Whale Footprint, 💥 Breakout 20D* — semuanya terfilter `ADT20 >= Rp 1M` & non-FCA.
+- **Portfolio (Watchlist + Fee-Aware Trading Plan & Heat):**
+  - Quick `+ Plan` langsung dari Chart toolbar atau kartu Watchlist dengan saran SL HMB/base.
+  - Kalkulasi R:R dan PnL memperhitungkan fee IDX (`0.15%` buy / `0.25%` sell), peringatan fraksi tick & *Over-Risk*, serta metrik **Portfolio Heat (%)** dan sisa kas.
+- **System Health & Sync Monitor (di Settings):**
+  - Kalender sinkronisasi bulanan berbasis `daily_sync_stats` (klik tanggal untuk langsung membuka Market Insight hari itu), Bot Issues 48h, dan upload master emiten `.xlsx`.
 
 ---
 

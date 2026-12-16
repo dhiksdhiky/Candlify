@@ -409,10 +409,44 @@ def get_candlesticks(
             if now - cached_time < ttl:
                 return cached_data
 
-    # 3. Jalur Database Neon (Khusus 1D, lewati jika source='yahoo')
+    # 3. Jalur Database Neon + Auto-Hybrid Today Candle (Khusus 1D, lewati jika source='yahoo')
     if mapped_interval == "1d" and source_pref != "yahoo":
         db_res = fetch_from_neon_db(clean_sym)
         if db_res and db_res.get("count", 0) > 0:
+            now_dt = now_wib()
+            if now_dt.weekday() <= 4 and now_dt.hour >= 9:
+                try:
+                    last_dt = datetime.fromtimestamp(db_res["data"][-1]["timestamp"] / 1000, tz=WIB_TZ).date()
+                    if last_dt < now_dt.date():
+                        yf_live = fetch_from_yahoo_finance(clean_sym, "1d", "5d")
+                        if yf_live and yf_live.get("success") and yf_live.get("count", 0) > 0:
+                            appended = False
+                            for c in yf_live["data"]:
+                                c_date = datetime.fromtimestamp(c["timestamp"] / 1000, tz=WIB_TZ).date()
+                                if c_date > last_dt:
+                                    c_norm = dict(c)
+                                    c_norm["timestamp"] = int(
+                                        datetime.combine(c_date, datetime.min.time(), tzinfo=WIB_TZ).timestamp() * 1000
+                                    )
+                                    db_res["data"].append(c_norm)
+                                    last_dt = c_date
+                                    appended = True
+                            if appended:
+                                db_res["count"] = len(db_res["data"])
+                                db_res["source"] = "neon_db+yahoo_live"
+                                meta = db_res.setdefault("meta", {})
+                                latest_c = db_res["data"][-1]
+                                prev_c = db_res["data"][-2] if len(db_res["data"]) >= 2 else latest_c
+                                prev_close = float(prev_c.get("close") or 0)
+                                meta["regularMarketPrice"] = latest_c["close"]
+                                meta["chartPreviousClose"] = prev_close
+                                meta["regularMarketChangePercent"] = (
+                                    round(((latest_c["close"] - prev_close) / prev_close) * 100, 2)
+                                    if prev_close > 0 else 0.0
+                                )
+                except Exception as exc:
+                    logger.warning(f"Auto-Hybrid Yahoo fallback skipped for {clean_sym}: {exc}")
+
             with _CACHE_LOCK:
                 _prune_cache_if_needed()
                 _CACHE[cache_key] = (now, db_res)

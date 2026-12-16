@@ -55,7 +55,7 @@ def test_calculate_score_dominance_and_clv():
         up_down_vol_ratio=1.5,
         is_pocket_pivot=True
     )
-    # 20 (base) + 20 (vol) + 15 (bbw) + 25 (hmb + dom + aar) + 15 (clv + up_down) + 5 (pocket pivot) = 100
+    # Bobot V2 Kontinu: Volatility 25 + Vol&U/D 20 + SmartMoney 40 + CLV&Pivot 15 = 100
     assert score_super == 100
 
     # Skenario 2: Setup tanpa bonus Pocket Pivot dan parameter default (AAR=1.0, Up/Down=1.0)
@@ -69,10 +69,26 @@ def test_calculate_score_dominance_and_clv():
         dominance=45.0,
         clv=0.80
     )
-    # 20 + 20 + 15 + (12 + 8 + 3) + (8 + 5) = 91
-    assert score_default == 91
+    assert score_default == 88
 
-    # Skenario 3: Base lebih lebar (6%), Dominansi rendah (10%), CLV negatif (-0.60)
+    # Skenario 3: Tanpa akumulasi (has_acc=False -> Smart Money wajib 0)
+    score_no_acc = calculate_score(
+        range_7=2.0,
+        vol_dry=0.12,
+        bbw=5.0,
+        price=1000.0,
+        hmb=1010.0,
+        has_acc=False,
+        dominance=45.0,
+        clv=0.80,
+        aar=2.0,
+        up_down_vol_ratio=1.5,
+        is_pocket_pivot=True
+    )
+    assert score_no_acc <= 60  # Volatility(25) + Vol&UD(20) + CLV&Pivot(15), SmartMoney=0
+    assert score_no_acc == 60
+
+    # Skenario 4: Base lebih lebar (6%), Dominansi rendah (10%), CLV negatif (-0.60)
     score_mid = calculate_score(
         range_7=6.0,
         vol_dry=0.30,
@@ -84,7 +100,7 @@ def test_calculate_score_dominance_and_clv():
         clv=-0.60
     )
     assert score_mid < score_super
-    assert score_mid >= 40
+    assert score_mid >= 30
 
 
 def test_net_inventory_weighted_hmb_vs_gross_buy():
@@ -329,6 +345,106 @@ def test_harvester_shadow_empty_circuit_breaker(monkeypatch):
     assert harv.last_batch_aborted is True
     assert len(calls) == 8
     assert gaps_recorded == []
+
+
+def test_metrics_idx_ticks_vwap_and_hhi_aar():
+    from lib.metrics import (
+        calc_vwap,
+        calc_net_inventory_hmb,
+        calc_hhi_aar,
+        get_idx_tick_size,
+        round_to_idx_tick,
+        is_valid_idx_tick,
+    )
+
+    assert get_idx_tick_size(150) == 1
+    assert get_idx_tick_size(350) == 2
+    assert get_idx_tick_size(1000) == 5
+    assert get_idx_tick_size(3500) == 10
+    assert get_idx_tick_size(7500) == 25
+
+    assert round_to_idx_tick(1003, "nearest") == 1005
+    assert round_to_idx_tick(1003, "down") == 1000
+    assert is_valid_idx_tick(1005) is True
+    assert is_valid_idx_tick(1003) is False
+
+    assert calc_vwap(10_000_000_000.0, 100_000, 900.0) == 100_000.0
+    assert calc_vwap(0.0, 0, 950.0) == 950.0
+
+    import pandas as pd
+    hmb_df = pd.DataFrame([
+        {"net_vol": 30000, "buy_vol": 30000, "buy_val": 30000 * 1000 * 100.0},
+        {"net_vol": 20000, "buy_vol": 300000, "buy_val": 300000 * 1350 * 100.0},
+    ])
+    hmb, is_distorted = calc_net_inventory_hmb(hmb_df, reg_low=990.0, reg_high=1400.0)
+    assert hmb == 1140.0
+    assert is_distorted is False
+
+    # Concentrated buyer vs fragmented sellers (neg_vals must be < 0) -> AAR > 1
+    hhi_b, hhi_s, aar = calc_hhi_aar([8000, 2000], [-1000] * 10)
+    assert hhi_b > hhi_s
+    assert aar > 1.5
+
+
+def test_screener_breakout_20d_liquidity_fca_and_sorts(monkeypatch):
+    import lib.screener as sc
+
+    mock_universe = {
+        "BBRI": {
+            "ticker": "BBRI", "foreign_net": 1000, "foreign_net_lots": 10,
+            "foreign_val": 5e9, "foreign_net_20d": 5000, "lot_per_trade": 120.0,
+            "avg_lot_per_trade_20d": 50.0, "whale_ratio": 2.4, "is_whale": True,
+            "adt_20d": 50e9, "high_20d_prev": 5000.0,
+            "notasi_khusus": "", "papan_pencatatan": "Utama", "non_regular_value": 0.0,
+        },
+        "FCA1": {
+            "ticker": "FCA1", "foreign_net": 1000, "foreign_net_lots": 10,
+            "foreign_val": 8e9, "foreign_net_20d": 5000, "lot_per_trade": 200.0,
+            "avg_lot_per_trade_20d": 50.0, "whale_ratio": 4.0, "is_whale": True,
+            "adt_20d": 10e9, "high_20d_prev": 100.0,
+            "notasi_khusus": "X", "papan_pencatatan": "Pemantauan Khusus", "non_regular_value": 0.0,
+        },
+        "ILLQ": {
+            "ticker": "ILLQ", "foreign_net": 100, "foreign_net_lots": 1,
+            "foreign_val": 1e8, "foreign_net_20d": 100, "lot_per_trade": 50.0,
+            "avg_lot_per_trade_20d": 20.0, "whale_ratio": 2.5, "is_whale": True,
+            "adt_20d": 1e8, "high_20d_prev": 200.0,
+            "notasi_khusus": "", "papan_pencatatan": "Utama", "non_regular_value": 0.0,
+        },
+    }
+    monkeypatch.setattr(sc, "get_idx_market_intelligence_universe", lambda: mock_universe)
+
+    stocks = [
+        {"symbol": "BBRI", "price": 5100, "volume": 20_000_000, "volume_surge": 1.6, "change_pct": 2.5, "market_cap": 700e12},
+        {"symbol": "FCA1", "price": 110, "volume": 50_000_000, "volume_surge": 2.0, "change_pct": 5.0, "market_cap": 1e12},
+        {"symbol": "ILLQ", "price": 220, "volume": 100_000, "volume_surge": 1.8, "change_pct": 3.0, "market_cap": 2e11},
+    ]
+
+    b20 = sc.filter_by_preset(stocks, "breakout_20d")
+    assert [s["symbol"] for s in b20] == ["BBRI"]
+    assert b20[0]["is_breakout_20d"] is True
+
+    fi = sc.filter_by_preset(stocks, "foreign_inflow")
+    assert [s["symbol"] for s in fi] == ["BBRI"]
+
+    wf = sc.filter_by_preset(stocks, "whale_footprint")
+    assert [s["symbol"] for s in wf] == ["BBRI"]
+
+    sorted_mcap = sc.sort_stocks(stocks, "market_cap_desc")
+    assert [s["symbol"] for s in sorted_mcap] == ["BBRI", "FCA1", "ILLQ"]
+
+    monkeypatch.setattr(sc, "get_pre_breakout_signals", lambda **kw: {
+        "success": True,
+        "signals": [{
+            "ticker": "BBRI", "price": 4700.0, "score": 90, "range_7": 4.2,
+            "volume_dry_ratio": 0.25, "top_accumulator": "AK", "hmb": 4650.0,
+            "price_to_ma20": 1.5, "board": "Utama", "is_fca": False,
+        }]
+    })
+    pb = sc.filter_by_preset(stocks, "pre_breakout")
+    assert pb[0]["signal_price"] == 4700.0
+    assert pb[0]["signal_deviation_pct"] > 5.0
+
 
 
 

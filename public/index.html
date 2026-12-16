@@ -24,100 +24,39 @@
 <body>
     <div id="app">
         <!-- ======================================================== -->
-        <!-- 0. DATABASE VIEW (DATA OVERVIEW & ENGINE STATUS)         -->
+        <!-- 0. MARKET VIEW (DAILY MARKET INSIGHT & BROKER RADAR)     -->
         <!-- ======================================================== -->
-        <div id="database-view" class="app-view hidden">
+        <div id="market-view" class="app-view hidden">
             <header class="screener-header compact-hdr">
                 <div class="screener-brand-row">
                     <div class="brand-section">
-                        <span class="brand-logo">Database Overview 🗄️</span>
-                        <span class="screener-count-badge" id="db-server-status" style="opacity: 0.8;">Memeriksa DB...</span>
+                        <span class="brand-logo">Market Insight 📊</span>
+                        <span class="db-insight-date-pill" id="daily-insight-date-label">--</span>
                     </div>
-                    <div style="display: flex; align-items: center; gap: 8px;">
-                        <span id="live-clock" style="font-family: var(--font-mono); font-size: 11px; font-weight: 700; color: var(--text-secondary); background: rgba(255,255,255,0.06); padding: 2px 7px; border-radius: 6px;">--:--</span>
-                        <span class="source-status-pill" id="db-engine-pill" style="border-color: rgba(255,255,255,0.15);">
-                            <span class="source-dot" id="db-engine-dot" style="background: #94a3b8; box-shadow: none;"></span>
-                            <span id="db-engine-status" style="color: #94a3b8;">Menghubungkan...</span>
-                        </span>
+                    <div class="market-date-controls" id="market-date-controls">
+                        <button type="button" id="btn-market-date-prev" class="cal-nav-btn" title="Hari Bursa Sebelumnya">◀</button>
+                        <input type="date" id="market-date-picker" class="market-date-picker" title="Pilih Tanggal Bursa">
+                        <button type="button" id="btn-market-date-next" class="cal-nav-btn" title="Hari Bursa Berikutnya">▶</button>
+                        <button type="button" id="btn-market-date-latest" class="market-latest-btn" title="Kembali ke Tanggal Terbaru">Terbaru</button>
                     </div>
                 </div>
             </header>
 
-            <main class="home-content-scroll" style="display: flex; flex-direction: column; gap: 12px; padding: 14px 12px 90px;">
-                <!-- 1. Data Overview Card (Versi Asli Stock Engine - Simpel & Bersih) -->
-                <div class="db-overview-card">
-                    <div class="db-overview-header">
-                        <div class="db-overview-title">
-                            <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18"></path><path d="M18.7 8l-5.1 5.2-2.8-2.7L7 14.3"></path></svg>
-                            <span>Data Overview</span>
-                        </div>
-                        <span class="status-badge badge-green" id="db-last-sync-badge">Last Synced: --</span>
-                    </div>
-                    
-                    <div class="stat-grid">
-                        <div class="stat-box">
-                            <div class="stat-box-title">Total Emiten</div>
-                            <div class="stat-box-value" id="db-stat-total-emiten">--</div>
-                        </div>
-                        <div class="stat-box">
-                            <div class="stat-box-title">Harga Aktif</div>
-                            <div class="stat-box-value" id="db-stat-active-price">--</div>
-                        </div>
-                        <div class="stat-box">
-                            <div class="stat-box-title">Broksum Aktif</div>
-                            <div class="stat-box-value" id="db-stat-active-broksum">--</div>
-                        </div>
-                    </div>
-                    
-                    <div class="db-overview-range">
-                        Rentang data: <strong id="db-stat-date-range">-- s.d. --</strong>
-                    </div>
-                </div>
-
-                <!-- 2. Month Calendar Heatmap Card (STANDOUT FEATURE FROM STOCK ENGINE) -->
-                <div class="db-calendar-card" id="db-calendar-card">
-                    <div class="db-cal-header-row">
-                        <div class="db-cal-title-wrap">
-                            <span class="db-cal-icon">📅</span>
-                            <div class="db-cal-nav-group">
-                                <button type="button" id="btn-cal-prev" class="cal-nav-btn" title="Bulan Sebelumnya (Geser Kanan)">◀</button>
-                                <h4 id="calendar-month-title" class="db-cal-title">-</h4>
-                                <button type="button" id="btn-cal-next" class="cal-nav-btn" title="Bulan Berikutnya (Geser Kiri)">▶</button>
-                            </div>
-                        </div>
-                    </div>
-                    <div class="calendar-header">
-                        <div>Sen</div><div>Sel</div><div>Rab</div><div>Kam</div><div>Jum</div><div>Sab</div><div>Min</div>
-                    </div>
-                    <div id="calendar-grid" class="calendar-grid">
-                        <div style="grid-column: 1 / -1; text-align: center; padding: 20px; font-size: 11px; color: var(--text-muted);">Memuat riwayat kalender...</div>
-                    </div>
-                    <div class="cal-micro-legend">
-                        <span><strong>H</strong>: Harga (OHLCV)</span>
-                        <span class="legend-sep">•</span>
-                        <span><strong>B</strong>: Broker Summary</span>
-                        <span class="legend-sep">•</span>
-                        <span class="legend-idx-item"><span class="cal-idx-dot-inline">✓</span> IDX Official</span>
-                    </div>
-                </div>
-
-                <!-- 2B. Daily Market Insight Card (Foreign Flow + Multi-Broker Radar) -->
-                <div class="db-insight-card collapsed" id="db-daily-insight-card">
-                    <div class="db-insight-header" id="db-insight-header-toggle" title="Klik untuk buka/tutup Market Insight">
+            <main class="home-content-scroll" style="display: flex; flex-direction: column; gap: 12px; padding: 12px 12px 90px;">
+                <div class="db-insight-card" id="db-daily-insight-card">
+                    <div class="db-insight-header">
                         <div class="db-insight-title-group">
-                            <span class="db-insight-title">📊 Insight</span>
-                            <span class="db-insight-date-pill" id="daily-insight-date-label">--</span>
+                            <span class="db-insight-title">Arus Dana BEI</span>
                         </div>
                         <div class="db-insight-hdr-right">
-                            <div class="db-insight-tabs hidden" id="daily-insight-tabs-wrap" role="tablist">
+                            <div class="db-insight-tabs" id="daily-insight-tabs-wrap" role="tablist">
                                 <button type="button" class="db-insight-tab active" data-insight-tab="foreign">Foreign</button>
                                 <button type="button" class="db-insight-tab" data-insight-tab="broker">Broker</button>
                             </div>
-                            <button type="button" id="btn-toggle-daily-insight" class="db-insight-chevron-btn" aria-expanded="false" title="Buka/Tutup Insight">▼</button>
                         </div>
                     </div>
 
-                    <div id="daily-insight-body" class="db-insight-body hidden">
+                    <div id="daily-insight-body" class="db-insight-body">
                     <!-- Sub-Tab 1: Foreign Flow Market-Wide + Barometer 20D -->
                     <div id="insight-pane-foreign" class="db-insight-pane">
                         <div class="daily-foreign-top-grid">
@@ -219,26 +158,6 @@
                     </div>
                     </div>
                 </div>
-
-                <!-- 3. Action Bar: 3 Tombol Fitur dari Stock Engine -->
-                <div class="db-action-bar">
-                    <button id="btnActionSuspend" class="db-action-btn" title="Lihat Saham Suspensi & Gap IPOT">
-                        <span class="action-btn-badge hidden" id="badgeSuspendCount">0</span>
-                        <span class="action-btn-icon">⚡</span>
-                        <span class="action-btn-text">Info Suspensi</span>
-                    </button>
-
-                    <button id="btnActionLogs" class="db-action-btn" title="Lihat Catatan Bot & Error 48 Jam">
-                        <span class="action-btn-badge red hidden" id="badgeLogsCount">0</span>
-                        <span class="action-btn-icon">📋</span>
-                        <span class="action-btn-text">Bot Issues</span>
-                    </button>
-
-                    <button id="btnActionUpload" class="db-action-btn primary" title="Upload File Excel Master Emiten dari IDX">
-                        <span class="action-btn-icon">📥</span>
-                        <span class="action-btn-text">Upload Master</span>
-                    </button>
-                </div>
             </main>
         </div>
 
@@ -282,23 +201,15 @@
                         <span id="filter-active-dot" class="filter-dot hidden"></span>
                     </button>
 
-                    <!-- Rich Sorting Dropdown -->
+                    <!-- 6 Core Sorting Options -->
                     <div class="screener-sort-wrap">
                         <select id="screener-sort-select" class="screener-sort-select" title="Urutkan Saham">
                             <option value="change_desc">% Chg High</option>
+                            <option value="volume_desc">Volume High</option>
+                            <option value="score_desc">🎯 Skor Sinyal</option>
                             <option value="foreign_desc">🌐 Net Asing</option>
                             <option value="whale_desc">🐳 Whale Ratio</option>
-                            <option value="score_desc">🎯 Skor Sinyal</option>
-                            <option value="change_asc">% Chg Low</option>
-                            <option value="volume_desc">Volume</option>
-                            <option value="surge_desc">Vol Surge</option>
                             <option value="market_cap_desc">Market Cap</option>
-                            <option value="perf_3m_desc">Performa 3M</option>
-                            <option value="perf_1m_desc">Performa 1M</option>
-                            <option value="rsi_asc">RSI Oversold</option>
-                            <option value="rsi_desc">RSI Overbought</option>
-                            <option value="price_desc">Harga High</option>
-                            <option value="price_asc">Harga Low</option>
                         </select>
                     </div>
                 </div>
@@ -321,8 +232,12 @@
             <header class="watchlist-header compact-hdr">
                 <div class="watchlist-brand-row">
                     <div class="brand-section">
-                        <span class="brand-logo">Watchlist ⭐</span>
+                        <span class="brand-logo">Portfolio 💼</span>
                         <span class="watchlist-count-badge" id="watchlist-count-badge">0 Saham</span>
+                    </div>
+                    <div class="portfolio-subtabs" role="tablist">
+                        <button type="button" class="portfolio-subtab active" data-portfolio-subtab="watchlist">⭐ Watchlist</button>
+                        <button type="button" class="portfolio-subtab" data-portfolio-subtab="journal">🎯 Plan</button>
                     </div>
                 </div>
 
@@ -437,7 +352,7 @@
                 <!-- Timeframe Dropdown Pill -->
                 <div class="tf-dropdown-container">
                     <button id="btn-timeframe" class="action-pill tf-pill" title="Pilih Timeframe">
-                        <span id="active-tf-label">4H</span>
+                        <span id="active-tf-label">1D</span>
                         <span class="caret">▾</span>
                     </button>
                     
@@ -446,11 +361,16 @@
                         <button class="tf-opt" data-tf="5m">5m <span class="tf-desc">Fast</span></button>
                         <button class="tf-opt" data-tf="15m">15m <span class="tf-desc">Intraday</span></button>
                         <button class="tf-opt" data-tf="1h">1H <span class="tf-desc">Trend</span></button>
-                        <button class="tf-opt active" data-tf="4h">4H <span class="tf-desc">Swing</span></button>
-                        <button class="tf-opt" data-tf="1d">1D <span class="tf-desc">Daily</span></button>
+                        <button class="tf-opt" data-tf="4h">4H <span class="tf-desc">Swing</span></button>
+                        <button class="tf-opt active" data-tf="1d">1D <span class="tf-desc">Daily</span></button>
                         <button class="tf-opt" data-tf="1w">1W <span class="tf-desc">Weekly</span></button>
                     </div>
                 </div>
+
+                <!-- Quick + Plan Handoff Button -->
+                <button id="btn-chart-create-plan" class="action-pill plan-pill" title="Buat Trading Plan dari saham ini">
+                    <span>+ Plan</span>
+                </button>
 
                 <!-- Drawing Tools Button (Renamed to Tools) -->
                 <button id="btn-draw" class="action-pill" title="Alat Garis & Gambar">
@@ -747,7 +667,10 @@
                         <div class="intel-card clickable" id="card-intel-whale-nego" title="Klik untuk lihat analisis crossing &amp; whale ratio">
                             <div class="intel-card-header">
                                 <span class="intel-card-title">🐳 Trade Size &amp; Nego</span>
-                                <span class="intel-card-badge" id="intel-whale-status">Normal</span>
+                                <span style="display: flex; align-items: center; gap: 4px;">
+                                    <span class="intel-card-badge" id="intel-whale-status">Normal</span>
+                                    <span class="intel-expand-hint" id="intel-crossing-chevron">▾</span>
+                                </span>
                             </div>
                             <div class="intel-grid">
                                 <div class="intel-grid-item">
@@ -764,6 +687,7 @@
                                 </div>
                             </div>
                             <div class="intel-subtext" id="intel-nego-subtext">Normal • Tanpa crossing</div>
+                            <div id="intel-crossing-inline" class="intel-crossing-inline hidden"></div>
                         </div>
                     </div>
 
@@ -971,77 +895,53 @@
                 <div class="preset-card screener-preset-chip" data-preset="whale_footprint">
                     <div class="preset-card-left">
                         <div class="preset-card-title">🐳 Whale Footprint (Smart Money)</div>
-                        <div class="preset-card-desc">Trade Size (Lot/Trade) melonjak &ge; 1.5x di atas rerata 20 hari</div>
+                        <div class="preset-card-desc">Trade Size (Lot/Trade) melonjak &ge; 1.5x rerata 20D, likuid &amp; non-FCA</div>
                     </div>
                     <span class="preset-check">✓</span>
                 </div>
 
-                <div class="preset-card screener-preset-chip" data-preset="swing">
+                <div class="preset-card screener-preset-chip" data-preset="breakout_20d">
                     <div class="preset-card-left">
-                        <div class="preset-card-title">🚀 Swing Setup</div>
-                        <div class="preset-card-desc">Trend EMA20 &gt; EMA50 &amp; RSI netral-bullish (45–65)</div>
-                    </div>
-                    <span class="preset-check">✓</span>
-                </div>
-
-                <div class="preset-card screener-preset-chip" data-preset="breakout">
-                    <div class="preset-card-left">
-                        <div class="preset-card-title">💥 Breakout R1</div>
-                        <div class="preset-card-desc">Harga menembus level Pivot Resistance 1 bulanan</div>
-                    </div>
-                    <span class="preset-check">✓</span>
-                </div>
-
-                <div class="preset-card screener-preset-chip" data-preset="vol_bb">
-                    <div class="preset-card-left">
-                        <div class="preset-card-title">💎 Akumulasi BB</div>
-                        <div class="preset-card-desc">Volume surge &gt; 1.2x di area Lower Bollinger Band</div>
-                    </div>
-                    <span class="preset-check">✓</span>
-                </div>
-
-                <div class="preset-card screener-preset-chip" data-preset="oversold">
-                    <div class="preset-card-left">
-                        <div class="preset-card-title">⚡ Oversold RSI</div>
-                        <div class="preset-card-desc">Potensi pantulan teknikal oversold (RSI &lt; 35)</div>
-                    </div>
-                    <span class="preset-check">✓</span>
-                </div>
-
-                <div class="preset-card screener-preset-chip" data-preset="bigcap">
-                    <div class="preset-card-left">
-                        <div class="preset-card-title">🏆 Big Cap Flow</div>
-                        <div class="preset-card-desc">Emiten kapitalisasi pasar besar (&gt; Rp 50 T)</div>
+                        <div class="preset-card-title">💥 Breakout High 20D</div>
+                        <div class="preset-card-desc">Harga menembus High 20 hari, Volume Surge &ge; 1.3x, Hijau, likuid &amp; non-FCA</div>
                     </div>
                     <span class="preset-check">✓</span>
                 </div>
             </div>
 
             <div class="filter-modal-footer">
-                <button id="btn-reset-filters" class="filter-btn-secondary">Reset ke Semua</button>
-                <button id="btn-apply-filters" class="filter-btn-primary">Terapkan Filter</button>
+                <button id="btn-reset-filters" class="filter-btn-secondary" style="width: 100%;">Reset ke Semua Saham</button>
             </div>
         </div>
 
         <!-- ======================================================== -->
-        <!-- 4. JOURNAL & TRADING PLAN VIEW                           -->
+        <!-- 4. JOURNAL & TRADING PLAN VIEW (PORTFOLIO SUB-TAB)       -->
         <!-- ======================================================== -->
         <div id="journal-view" class="app-view hidden">
             <header class="watchlist-header compact-hdr">
                 <div class="watchlist-brand-row">
                     <div class="brand-section">
-                        <span class="brand-logo">Journal &amp; Plan 🎯</span>
+                        <span class="brand-logo">Portfolio 💼</span>
                         <span class="watchlist-count-badge" id="journal-count-badge">0 Posisi</span>
                     </div>
-                    <div class="watchlist-header-actions">
-                        <button id="btn-open-create-plan" class="filter-btn-primary" style="padding: 5px 12px; font-size: 11px;">
-                            + Buat Plan
+                    <div class="watchlist-header-actions" style="display: flex; align-items: center; gap: 6px;">
+                        <div class="portfolio-subtabs" role="tablist">
+                            <button type="button" class="portfolio-subtab" data-portfolio-subtab="watchlist">⭐ Watchlist</button>
+                            <button type="button" class="portfolio-subtab active" data-portfolio-subtab="journal">🎯 Plan</button>
+                        </div>
+                        <button id="btn-open-create-plan" class="filter-btn-primary" style="padding: 5px 10px; font-size: 11px;">
+                            + Plan
                         </button>
                     </div>
                 </div>
             </header>
 
             <main class="journal-content">
+                <!-- Portfolio Heat & Remaining Cash Compact Bar -->
+                <div class="journal-heat-bar" id="journal-heat-bar">
+                    <span>🔥 Heat: <strong id="stat-portfolio-heat" class="mono">0.0%</strong></span>
+                    <span>💵 Sisa Kas: <strong id="stat-remaining-cash" class="mono">Rp 0</strong></span>
+                </div>
                 <!-- 1. Portfolio & Execution Summary Cards -->
                 <div class="journal-stats-grid">
                     <div class="j-stat-card">
@@ -1106,27 +1006,7 @@
             </header>
 
             <main class="settings-content">
-                <!-- 1. Data Feed Candlestick Harian (1D) -->
-                <div class="settings-card compact-card">
-                    <div class="settings-card-row">
-                        <div class="settings-title-group">
-                            <h4 class="settings-card-title">📡 Sumber Data 1D</h4>
-                            <p class="settings-card-desc">Feed candlestick chart harian</p>
-                        </div>
-                        <div class="source-segmented-pills">
-                            <label class="source-pill" id="source-card-neon">
-                                <input type="radio" name="daily_source" value="neon_db" id="radio-source-neon" checked>
-                                <span class="pill-badge neon">⚡ Neon DB</span>
-                            </label>
-                            <label class="source-pill" id="source-card-yahoo">
-                                <input type="radio" name="daily_source" value="yahoo" id="radio-source-yahoo">
-                                <span class="pill-badge yahoo">🌐 Yahoo</span>
-                            </label>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- 2. Manajemen Risiko Swing Trading -->
+                <!-- 1. Manajemen Risiko Swing Trading -->
                 <div class="settings-card">
                     <div class="settings-card-hdr">
                         <span class="settings-card-icon">🛡️</span>
@@ -1190,12 +1070,91 @@
                     </div>
                 </div>
 
-                <!-- 4. Info Sistem Minimalist Footer -->
+                <!-- System Health & Database Sync Monitor -->
+                <div class="settings-health-section" id="settings-health-section">
+                    <div class="settings-section-hdr" style="display: flex; justify-content: space-between; align-items: center;">
+                        <span class="settings-section-title">🗄️ System Health &amp; Sync</span>
+                        <div style="display: flex; align-items: center; gap: 6px;">
+                            <span class="screener-count-badge" id="db-server-status" style="opacity: 0.85;">Memeriksa DB...</span>
+                            <span class="source-status-pill" id="db-engine-pill" style="border-color: rgba(255,255,255,0.15);">
+                                <span class="source-dot" id="db-engine-dot" style="background: #94a3b8; box-shadow: none;"></span>
+                                <span id="db-engine-status" style="color: #94a3b8;">Menghubungkan...</span>
+                            </span>
+                        </div>
+                    </div>
+
+                    <div class="db-overview-card">
+                        <div class="db-overview-header">
+                            <div class="db-overview-title">
+                                <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18"></path><path d="M18.7 8l-5.1 5.2-2.8-2.7L7 14.3"></path></svg>
+                                <span>Data Overview</span>
+                            </div>
+                            <span class="status-badge badge-green" id="db-last-sync-badge">Last Synced: --</span>
+                        </div>
+                        <div class="stat-grid">
+                            <div class="stat-box">
+                                <div class="stat-box-title">Total Emiten</div>
+                                <div class="stat-box-value" id="db-stat-total-emiten">--</div>
+                            </div>
+                            <div class="stat-box">
+                                <div class="stat-box-title">Harga Aktif</div>
+                                <div class="stat-box-value" id="db-stat-active-price">--</div>
+                            </div>
+                            <div class="stat-box">
+                                <div class="stat-box-title">Broksum Aktif</div>
+                                <div class="stat-box-value" id="db-stat-active-broksum">--</div>
+                            </div>
+                        </div>
+                        <div class="db-overview-range">
+                            Rentang data: <strong id="db-stat-date-range">-- s.d. --</strong>
+                        </div>
+                    </div>
+
+                    <div class="db-calendar-card" id="db-calendar-card">
+                        <div class="db-cal-header-row">
+                            <div class="db-cal-title-wrap">
+                                <span class="db-cal-icon">📅</span>
+                                <div class="db-cal-nav-group">
+                                    <button type="button" id="btn-cal-prev" class="cal-nav-btn" title="Bulan Sebelumnya">◀</button>
+                                    <h4 id="calendar-month-title" class="db-cal-title">-</h4>
+                                    <button type="button" id="btn-cal-next" class="cal-nav-btn" title="Bulan Berikutnya">▶</button>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="calendar-header">
+                            <div>Sen</div><div>Sel</div><div>Rab</div><div>Kam</div><div>Jum</div><div>Sab</div><div>Min</div>
+                        </div>
+                        <div id="calendar-grid" class="calendar-grid">
+                            <div style="grid-column: 1 / -1; text-align: center; padding: 20px; font-size: 11px; color: var(--text-muted);">Memuat riwayat kalender...</div>
+                        </div>
+                        <div class="cal-micro-legend">
+                            <span><strong>H</strong>: Harga (OHLCV)</span>
+                            <span class="legend-sep">•</span>
+                            <span><strong>B</strong>: Broker Summary</span>
+                            <span class="legend-sep">•</span>
+                            <span class="legend-idx-item"><span class="cal-idx-dot-inline">✓</span> IDX Official</span>
+                        </div>
+                    </div>
+
+                    <div class="db-action-bar db-action-bar-2">
+                        <button id="btnActionLogs" class="db-action-btn" title="Lihat Catatan Bot &amp; Error 48 Jam">
+                            <span class="action-btn-badge red hidden" id="badgeLogsCount">0</span>
+                            <span class="action-btn-icon">📋</span>
+                            <span class="action-btn-text">Bot Issues</span>
+                        </button>
+                        <button id="btnActionUpload" class="db-action-btn primary" title="Upload File Excel Master Emiten dari IDX">
+                            <span class="action-btn-icon">📥</span>
+                            <span class="action-btn-text">Upload Master .xlsx</span>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Info Sistem Minimalist Footer -->
                 <div class="settings-footer-card">
-                    <div class="footer-info-brand">⚡ Candlify v2.2 (PWA Standalone)</div>
+                    <div class="footer-info-brand">⚡ Candlify v2.6 (PWA Standalone)</div>
                     <div class="footer-info-meta">
                         <span>Neon Postgres Serverless</span> • 
-                        <span>Glory Engine v2</span> • 
+                        <span>Auto-Hybrid 1D</span> • 
                         <span>KLineCharts v9</span>
                     </div>
                 </div>
@@ -1288,54 +1247,6 @@
         </div>
 
         <!-- ======================================================== -->
-        <!-- 11. Risk Management Settings Modal (Quick Access)        -->
-        <!-- ======================================================== -->
-        <div id="risk-modal-backdrop" class="filter-modal-backdrop hidden"></div>
-        <div id="risk-modal" class="filter-modal form-modal hidden">
-            <div class="filter-modal-header">
-                <div class="filter-modal-title-group">
-                    <h3 class="filter-modal-title">⚙️ Manajemen Risiko Akun</h3>
-                    <p class="filter-modal-subtitle">Pengaturan modal swing trading &amp; batas risiko per trade</p>
-                </div>
-                <button id="close-risk-modal" class="sheet-close" title="Tutup">✕</button>
-            </div>
-
-            <div class="form-modal-body">
-                <div class="form-group">
-                    <div class="form-label-row">
-                        <label class="form-label" for="risk-input-capital">Total Modal Portofolio</label>
-                        <span class="form-hint-inline" id="risk-capital-hint">Rp 100.000.000</span>
-                    </div>
-                    <input type="number" id="risk-input-capital" class="form-input mono" min="1000000" step="1000000" value="100000000">
-                </div>
-
-                <div class="form-group">
-                    <div class="form-label-row">
-                        <label class="form-label" for="risk-slider-pct">Toleransi Risiko per Posisi</label>
-                        <span class="risk-pct-badge" id="risk-pct-badge">1.0%</span>
-                    </div>
-                    <input type="range" id="risk-slider-pct" class="form-slider" min="0.25" max="5.0" step="0.25" value="1.0">
-                    <div class="slider-ticks">
-                        <span>0.5% (Aman)</span>
-                        <span>1.0% (Standar)</span>
-                        <span>2.0% (Agresif)</span>
-                    </div>
-                </div>
-
-                <!-- Live Inline Risk Nominal Bar -->
-                <div class="risk-compact-bar">
-                    <span class="calc-label">Maks. Risiko / Setup:</span>
-                    <span class="calc-value gold" id="risk-preview-nominal">Rp 1.000.000</span>
-                </div>
-            </div>
-
-            <div class="filter-modal-footer">
-                <button id="btn-cancel-risk" class="filter-btn-secondary">Batal</button>
-                <button id="btn-submit-risk" class="filter-btn-primary">Simpan Pengaturan</button>
-            </div>
-        </div>
-
-        <!-- ======================================================== -->
         <!-- 12. Trading Plan Modal (Create / Edit Plan)              -->
         <!-- ======================================================== -->
         <div id="plan-modal-backdrop" class="filter-modal-backdrop hidden"></div>
@@ -1350,6 +1261,8 @@
 
             <div class="form-modal-body">
                 <input type="hidden" id="plan-modal-id" value="">
+                <div class="plan-heat-summary" id="plan-modal-heat-summary">🔥 Heat: --% • 💵 Sisa Kas: --</div>
+                <div class="plan-over-risk-warning hidden" id="plan-over-risk-warning"></div>
                 
                 <div class="form-row-2">
                     <div class="form-group">
@@ -1366,24 +1279,13 @@
                     </div>
                 </div>
 
-                <div class="form-row-2">
-                    <div class="form-group">
-                        <label class="form-label" for="plan-select-status">Status Rencana</label>
-                        <div class="custom-select-wrap">
-                            <select id="plan-select-status" class="form-select">
-                                <option value="ANTRI" selected>📋 Antri Order (Limit di Broker)</option>
-                                <option value="HOLDING">🚀 Holding (Sudah Match / Masuk)</option>
-                            </select>
-                        </div>
-                    </div>
-                    <div class="form-group">
-                        <label class="form-label" for="plan-select-order-type">Tipe Order</label>
-                        <div class="custom-select-wrap">
-                            <select id="plan-select-order-type" class="form-select">
-                                <option value="LIMIT" selected>Limit Order</option>
-                                <option value="MARKET">Market / HAKA</option>
-                            </select>
-                        </div>
+                <div class="form-group">
+                    <label class="form-label" for="plan-select-status">Status Rencana</label>
+                    <div class="custom-select-wrap">
+                        <select id="plan-select-status" class="form-select">
+                            <option value="ANTRI" selected>📋 Antri Order (Limit di Broker)</option>
+                            <option value="HOLDING">🚀 Holding (Sudah Match / Masuk)</option>
+                        </select>
                     </div>
                 </div>
 
@@ -1564,24 +1466,6 @@
         </div>
 
         <!-- ======================================================== -->
-        <!-- 16. Saham Suspensi & Gap IPOT Modal                      -->
-        <!-- ======================================================== -->
-        <div id="suspendModal" class="filter-modal-backdrop hidden" style="z-index: 110;">
-            <div class="filter-modal form-modal" style="max-width: 480px; max-height: 85vh; display: flex; flex-direction: column;" onclick="event.stopPropagation()">
-                <div class="filter-modal-header">
-                    <div class="filter-modal-title-group">
-                        <h3 class="filter-modal-title">⚡ Saham Suspensi &amp; Gap IPOT</h3>
-                        <p class="filter-modal-subtitle">Monitoring anomali penarikan broker summary</p>
-                    </div>
-                    <button class="sheet-close close-suspend-modal" title="Tutup">✕</button>
-                </div>
-                <div class="form-modal-body" style="overflow-y: auto; flex: 1;">
-                    <div id="suspendModalContent" class="gap-list"></div>
-                </div>
-            </div>
-        </div>
-
-        <!-- ======================================================== -->
         <!-- 17. Bot Logs & Issues Modal                             -->
         <!-- ======================================================== -->
         <div id="logsModal" class="filter-modal-backdrop hidden" style="z-index: 110;">
@@ -1600,28 +1484,6 @@
         </div>
 
         <!-- ======================================================== -->
-        <!-- 10D. Market Intelligence Insight Modal (Foreign & Nego)  -->
-        <!-- ======================================================== -->
-        <div id="intel-detail-backdrop" class="filter-modal-backdrop hidden"></div>
-        <div id="intel-detail-modal" class="filter-modal form-modal hidden" style="max-width: 480px;">
-            <div class="filter-modal-header">
-                <div class="filter-modal-title-group">
-                    <h3 class="filter-modal-title" id="intel-modal-title">🌐 Market Intelligence Insight</h3>
-                    <p class="filter-modal-subtitle" id="intel-modal-subtitle">Analisis mendalam arus transaksi</p>
-                </div>
-                <button id="close-intel-modal" class="sheet-close" title="Tutup">✕</button>
-            </div>
-
-            <div class="form-modal-body" id="intel-modal-body" style="max-height: 70vh; overflow-y: auto; padding: 10px 4px;">
-                <!-- Konten dinamis di-render via chart.js -->
-            </div>
-
-            <div class="filter-modal-footer">
-                <button id="btn-close-intel-modal" class="filter-btn-secondary" style="width: 100%;">Tutup</button>
-            </div>
-        </div>
-
-        <!-- ======================================================== -->
         <!-- 11. MODAL BUKU PANDUAN PRE-BREAKOUT (MARKDOWN READER)    -->
         <!-- ======================================================== -->
         <div id="doc-reader-modal" class="modal-overlay hidden">
@@ -1636,13 +1498,6 @@
                     </div>
                     <button id="btn-close-doc-modal" class="modal-close-btn" title="Tutup Panduan">✕</button>
                 </div>
-                <div id="doc-ai-report-bar" class="doc-ai-report-bar hidden">
-                    <div class="doc-ai-tabs">
-                        <button type="button" id="btn-doc-mode-summary" class="doc-ai-tab active">📊 Ringkasan</button>
-                        <button type="button" id="btn-doc-mode-full" class="doc-ai-tab">🤖 Laporan Lengkap AI</button>
-                    </div>
-                    <select id="select-ai-report-date" class="doc-ai-date-select hidden" title="Pilih arsip tanggal laporan AI"></select>
-                </div>
                 <div id="doc-reader-content" class="doc-reader-body markdown-body">
                     <div style="text-align: center; padding: 40px; color: var(--text-muted);">
                         <div style="font-size: 24px; margin-bottom: 10px;">⏳</div>
@@ -1653,16 +1508,15 @@
         </div>
 
         <!-- ======================================================== -->
-        <!-- Floating Glass Bottom Navigation (5 Tabs PWA)           -->
+        <!-- Floating Glass Bottom Navigation (4 Tabs PWA)           -->
         <!-- ======================================================== -->
         <nav id="floating-bottom-nav" class="glass-bottom-nav">
-            <button class="nav-btn" data-view="database" title="Database IDX">
+            <button class="nav-btn" data-view="market" title="Market Insight">
                 <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <ellipse cx="12" cy="5" rx="9" ry="3"></ellipse>
-                    <path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"></path>
-                    <path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"></path>
+                    <path d="M3 3v18h18"></path>
+                    <path d="M18 9l-5 5-4-4-3 3"></path>
                 </svg>
-                <span class="nav-label">Database</span>
+                <span class="nav-label">Market</span>
             </button>
             <button class="nav-btn active" data-view="screener" title="Candlify Screener">
                 <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -1670,25 +1524,16 @@
                     <line x1="12" y1="20" x2="12" y2="4"></line>
                     <line x1="6" y1="20" x2="6" y2="14"></line>
                 </svg>
-                <span class="nav-label">Candlify</span>
+                <span class="nav-label">Screener</span>
             </button>
-            <button class="nav-btn" data-view="watchlist" title="Watchlist Swing">
+            <button class="nav-btn" data-view="portfolio" title="Portfolio (Watchlist &amp; Plan)">
                 <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon>
+                    <rect x="2" y="7" width="20" height="14" rx="2" ry="2"></rect>
+                    <path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"></path>
                 </svg>
-                <span class="nav-label">Watchlist</span>
+                <span class="nav-label">Portfolio</span>
             </button>
-            <button class="nav-btn" data-view="journal" title="Journal & Plan">
-                <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
-                    <polyline points="14 2 14 8 20 8"></polyline>
-                    <line x1="16" y1="13" x2="8" y2="13"></line>
-                    <line x1="16" y1="17" x2="8" y2="17"></line>
-                    <polyline points="10 9 9 9 8 9"></polyline>
-                </svg>
-                <span class="nav-label">Journal</span>
-            </button>
-            <button class="nav-btn" data-view="settings" title="Pengaturan">
+            <button class="nav-btn" data-view="settings" title="Pengaturan &amp; System Health">
                 <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                     <circle cx="12" cy="12" r="3"></circle>
                     <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>

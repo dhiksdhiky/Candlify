@@ -126,6 +126,26 @@ def _rotate_warp_ip() -> bool:
         return False
 
 
+def _format_short_error(exc: Exception, max_len: int = 180) -> str:
+    """Format exception menjadi 1 baris informatif (anti string kosong bila diawali newline)."""
+    raw = str(exc).strip()
+    first_line = next((ln.strip() for ln in raw.splitlines() if ln.strip()), "")
+    prefix = type(exc).__name__
+    return (f"{prefix}: {first_line}" if first_line else prefix)[:max_len]
+
+
+def _normalize_chrome_proxy(proxy_url: Optional[str]) -> Optional[str]:
+    """Konversi URL proxy curl_cffi (mis. socks5h://) ke skema yang dipahami Chromium (socks5://)."""
+    if not proxy_url:
+        return None
+    p = proxy_url.strip()
+    if p.startswith("socks5h://"):
+        return "socks5://" + p[len("socks5h://"):]
+    if p.startswith("socks4a://"):
+        return "socks4://" + p[len("socks4a://"):]
+    return p
+
+
 def fetch_idx_via_browser(
     date_str: str = "",
     proxy_url: Optional[str] = None,
@@ -163,10 +183,8 @@ def fetch_idx_via_browser(
             co = ChromiumOptions().auto_port()
             if browser_path:
                 co.set_browser_path(browser_path)
-            co.set_user_agent(
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-                "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-            )
+            # Biarkan Chromium memakai User-Agent & sec-ch-ua native OS/versinya agar selaras
+            # dengan TLS/HTTP2 fingerprint saat melewati Cloudflare Managed Challenge.
             co.set_argument("--disable-blink-features=AutomationControlled")
             co.set_argument("--no-sandbox")
             co.set_argument("--disable-gpu")
@@ -175,18 +193,23 @@ def fetch_idx_via_browser(
             # Gunakan headful jika ada DISPLAY (misal xvfb-run di GitHub Actions), headless jika tidak ada
             if os.name != "nt" and not os.environ.get("DISPLAY"):
                 co.set_argument("--headless=new")
-            if p_url and p_url.startswith("http"):
-                co.set_proxy(p_url)
 
-            mode_lbl = "Browser+Proxy" if p_url else "Browser-Direct"
+            chrome_proxy = _normalize_chrome_proxy(p_url)
+            if chrome_proxy:
+                if chrome_proxy.startswith(("socks5://", "socks4://")):
+                    co.set_argument(f"--proxy-server={chrome_proxy}")
+                elif chrome_proxy.startswith(("http://", "https://")):
+                    co.set_proxy(chrome_proxy)
+
+            mode_lbl = f"Browser+Proxy ({chrome_proxy})" if chrome_proxy else "Browser-Direct"
             logger.info("🌐 [Layer 1B] Membuka Real Chromium (%s) untuk bypass Cloudflare JS Challenge...", mode_lbl)
             page = ChromiumPage(co)
             page.get(referer_url, timeout=timeout)
 
-            # Tunggu hingga Cloudflare challenge ("Just a moment...") selesai (maks 15 detik)
-            for _ in range(15):
+            # Tunggu hingga Cloudflare challenge ("Just a moment...") selesai (maks 20 detik)
+            for _ in range(20):
                 title = (page.title or "").lower()
-                if "just a moment" not in title and "tunggu sebentar" not in title and "attention required" not in title:
+                if title and "just a moment" not in title and "tunggu sebentar" not in title and "attention required" not in title:
                     break
                 time.sleep(1.0)
 
@@ -221,7 +244,7 @@ def fetch_idx_via_browser(
             raise RuntimeError(f"HTTP/DOM belum lolos challenge (title={page.title!r}, status={err_detail}).")
         except Exception as exc:
             last_err = exc
-            short_err = str(exc).splitlines()[0][:180]
+            short_err = _format_short_error(exc)
             logger.warning("⚠️ [Layer 1B] %s belum berhasil: %s", "Browser+Proxy" if p_url else "Browser-Direct", short_err)
         finally:
             if page is not None:
@@ -340,7 +363,7 @@ def fetch_idx_trading_summary(
     try:
         return fetch_idx_via_browser(date_str=date_str, proxy_url=proxy_url, timeout=35)
     except Exception as browser_exc:
-        short_b_err = str(browser_exc).splitlines()[0][:180]
+        short_b_err = _format_short_error(browser_exc)
         logger.warning("⚠️ [Layer 1B] Fallback Real Browser belum berhasil: %s", short_b_err)
 
     if last_error:

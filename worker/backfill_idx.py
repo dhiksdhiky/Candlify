@@ -120,7 +120,12 @@ def run_backfill(
                     len(synced_trading_days) + len(skipped_existing_days) + 1,
                     target_trading_days, date_str_formatted)
         try:
-            res = run_sync_daily(date_str=date_str_param, use_fallback=False)
+            res = run_sync_daily(
+                date_str=date_str_param,
+                use_fallback=False,
+                sync_master=False,
+                fill_gaps=False,
+            )
             if res.get("status") == "success" and res.get("prices_synced", 0) > 0:
                 synced_trading_days.append(date_str_formatted)
                 logger.info("✅ [%d/%d] %s: Berhasil sinkronisasi %d saham (%.2fs).",

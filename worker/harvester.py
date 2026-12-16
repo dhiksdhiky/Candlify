@@ -25,6 +25,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from db_config import (
     SessionLocal,
     log_to_db,
+    refresh_daily_sync_stats,
     TEST_MODE,
     today_jkt,
     get_dialect,
@@ -174,21 +175,30 @@ class BatchHarvester:
         backfill_floor = get_backfill_floor()
         query = text("""
             SELECT
-                h.tanggal,
-                SUM(CASE WHEN h.volume > 0 THEN 1 ELSE 0 END) AS active_vol,
-                (SELECT COUNT(DISTINCT b.ticker) FROM broker_summary b WHERE b.date = h.tanggal) AS broksum_cnt
-            FROM harga_saham h
-            JOIN daftar_saham ds ON h.ticker = ds.kode
-            WHERE h.tanggal >= :backfill_floor
-              AND NOT EXISTS (
-                  SELECT 1 FROM harvester_gaps g
-                  WHERE g.ticker = '__DAY_SWEEP__'
-                    AND g.date = h.tanggal
-                    AND g.attempts >= 3
-                    AND g.last_attempt > :gap_threshold
-              )
-            GROUP BY h.tanggal
-            ORDER BY h.tanggal DESC
+                h_agg.dt AS tanggal,
+                h_agg.active_vol,
+                COALESCE(b_agg.broksum_cnt, 0) AS broksum_cnt
+            FROM (
+                SELECT h.tanggal AS dt, SUM(CASE WHEN h.volume > 0 THEN 1 ELSE 0 END) AS active_vol
+                FROM harga_saham h
+                JOIN daftar_saham ds ON h.ticker = ds.kode
+                WHERE h.tanggal >= :backfill_floor
+                  AND NOT EXISTS (
+                      SELECT 1 FROM harvester_gaps g
+                      WHERE g.ticker = '__DAY_SWEEP__'
+                        AND g.date = h.tanggal
+                        AND g.attempts >= 3
+                        AND g.last_attempt > :gap_threshold
+                  )
+                GROUP BY h.tanggal
+            ) h_agg
+            LEFT JOIN (
+                SELECT b.date AS dt, COUNT(DISTINCT b.ticker) AS broksum_cnt
+                FROM broker_summary b
+                WHERE b.date >= :backfill_floor
+                GROUP BY b.date
+            ) b_agg ON h_agg.dt = b_agg.dt
+            ORDER BY h_agg.dt DESC
         """)
         try:
             with SessionLocal() as db:
@@ -492,6 +502,7 @@ class BatchHarvester:
         elif has_any_success:
             self.record_gap("__DAY_SWEEP__", norm_date, reason="partial_sweep")
 
+        refresh_daily_sync_stats([norm_date])
         self.dates_processed_this_run += 1
         remaining_dates = self.get_pending_dates()
         return bool(remaining_dates) and (self.dates_processed_this_run < MAX_DATES_PER_RUN)

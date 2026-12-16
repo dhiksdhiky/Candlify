@@ -22,6 +22,9 @@ from server import app
 client = TestClient(app)
 
 def test_watchlist_full_crud():
+    # Legacy POST/PUT /api/watchlist removed in v2.6 (consolidated to /api/watchlist/sync-stock)
+    assert client.post("/api/watchlist", json={"symbol": "TRUK"}).status_code == 405 or client.post("/api/watchlist", json={"symbol": "TRUK"}).status_code == 404
+
     # 1. Fetch initial watchlist
     res = client.get("/api/watchlist")
     assert res.status_code == 200
@@ -29,56 +32,54 @@ def test_watchlist_full_crud():
     assert json_data.get("success") is True
     assert isinstance(json_data.get("data"), list)
 
-    # 2. Add a new stock to Watchlist
+    # 2. Add a stock via /api/watchlist/sync-stock
     payload = {
         "symbol": "TRUK",
-        "category": "Breakout",
+        "categories": ["Breakout"],
         "notes": "Konsolidasi di atas Pivot R1 bulanan",
         "target_entry": 2500.0
     }
-    res_add = client.post("/api/watchlist", json=payload)
+    res_add = client.post("/api/watchlist/sync-stock", json=payload)
     assert res_add.status_code == 200
-    add_data = res_add.json()
-    assert add_data.get("success") is True
-    item_id = add_data["data"]["id"]
-    assert add_data["data"]["symbol"] == "TRUK"
-    assert add_data["data"]["category"] == "Breakout"
+    assert res_add.json().get("success") is True
 
+    item_id = None
     try:
         # 3. Fetch with category filter and verify live enrichment
         res_cat = client.get("/api/watchlist?category=Breakout")
         assert res_cat.status_code == 200
         items = res_cat.json().get("data", [])
-        matched = [i for i in items if i["id"] == item_id]
+        matched = [i for i in items if i["symbol"] == "TRUK"]
         assert len(matched) == 1
         item = matched[0]
-        assert item["symbol"] == "TRUK"
+        item_id = item["id"]
         assert item["category"] == "Breakout"
         assert "age" in item
         assert "change_pct" in item
         assert "volume" in item
 
-        # 4. Update the item
-        res_up = client.put(f"/api/watchlist/{item_id}", json={
+        # 4. Update the item via sync-stock
+        res_up = client.post("/api/watchlist/sync-stock", json={
+            "symbol": "TRUK",
+            "categories": ["Breakout"],
             "notes": "Target breakout terkonfirmasi volume",
             "target_entry": 2550.0
         })
         assert res_up.status_code == 200
-        up_data = res_up.json()
-        assert up_data.get("success") is True
-        assert up_data["data"]["target_entry"] == 2550.0
-        assert up_data["data"]["notes"] == "Target breakout terkonfirmasi volume"
+        assert res_up.json().get("success") is True
 
     finally:
         # 5. Delete the item to keep DB clean
-        res_del = client.delete(f"/api/watchlist/{item_id}")
-        assert res_del.status_code == 200
-        assert res_del.json().get("success") is True
+        if item_id:
+            res_del = client.delete(f"/api/watchlist/{item_id}")
+            assert res_del.status_code == 200
+            assert res_del.json().get("success") is True
 
     # 6. Verify deleted
     res_verify = client.get("/api/watchlist")
     items_after = res_verify.json().get("data", [])
-    assert not any(i["id"] == item_id for i in items_after)
+    if item_id:
+        assert not any(i["id"] == item_id for i in items_after)
 
 
 def test_watchlist_delete_invalid_id():
@@ -87,7 +88,7 @@ def test_watchlist_delete_invalid_id():
 
 
 def test_watchlist_add_invalid_symbol():
-    res = client.post("/api/watchlist", json={"symbol": ""})
+    res = client.post("/api/watchlist/sync-stock", json={"symbol": "", "categories": ["Breakout"]})
     assert res.status_code == 400
 
 

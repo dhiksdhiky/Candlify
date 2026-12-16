@@ -11,15 +11,13 @@ Features:
   3. Accumulation / Distribution Status & Broker Breakdown
 """
 
-import os
-import re
 import time
 import logging
 import threading
-from datetime import datetime, date, timezone, timedelta
+from datetime import datetime, timedelta
 from typing import Optional, Dict, Any, List, Tuple
 import pandas as pd
-from sqlalchemy import create_engine, text
+from sqlalchemy import text
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -29,9 +27,10 @@ if not logger.handlers:
 
 # Import centralized DB engine & utility helpers
 from lib.db import get_db_engine
+from lib.metrics import calc_vwap, calc_net_inventory_hmb, calc_hhi_aar
 from lib.utils import (
-    WIB_TZ, now_wib, is_idx_market_open, get_bandar_ttl,
-    SYMBOL_REGEX, clean_symbol
+    WIB_TZ, now_wib, get_bandar_ttl,
+    clean_symbol
 )
 
 # In-Memory Cache: { cache_key: (timestamp, data_dict) }
@@ -135,14 +134,12 @@ def get_stock_market_intelligence(symbol: str) -> Dict[str, Any]:
             return empty_intel
 
         # Perhitungan Foreign Flow berbasis VWAP harian (Value / Volume) dengan fallback Close
-        def _calc_vwap(row: Any) -> float:
-            vol_r = float(row.get("volume") or 0)
-            val_r = float(row.get("value") or 0)
-            if vol_r > 0 and val_r > 0:
-                return val_r / vol_r
-            return float(row.get("close") or 0)
-
-        df_h["vwap"] = df_h.apply(_calc_vwap, axis=1)
+        df_h["vwap"] = [
+            calc_vwap(row_v, row_vol, row_c)
+            for row_v, row_vol, row_c in zip(
+                df_h["value"].tolist(), df_h["volume"].tolist(), df_h["close"].tolist()
+            )
+        ]
         today = df_h.iloc[0]
         today_vwap = float(today["vwap"] or today["close"] or 0)
         today_buy_s = int(today.get("foreign_buy") or 0)
@@ -182,10 +179,11 @@ def get_stock_market_intelligence(symbol: str) -> Dict[str, Any]:
         lot_today = vol_today / 100.0
         today_lpt = round(lot_today / freq_today, 1) if freq_today > 0 else 0.0
 
-        valid_history = df_h[df_h["frequency"] > 0].copy()
+        valid_history = df_h[df_h["frequency"] > 0]
         if not valid_history.empty:
-            lpt_series = (valid_history["volume"] / 100.0) / valid_history["frequency"]
-            avg_20d_lpt = round(float(lpt_series.mean()), 1)
+            total_lots_20d = float(valid_history["volume"].sum()) / 100.0
+            total_freq_20d = float(valid_history["frequency"].sum())
+            avg_20d_lpt = round(total_lots_20d / total_freq_20d, 1) if total_freq_20d > 0 else today_lpt
         else:
             avg_20d_lpt = today_lpt
 
@@ -361,51 +359,57 @@ def get_bandarmologi(symbol: str, days_lookback: int = 180) -> Dict[str, Any]:
         else:
             target_dates = all_dates
 
+        # Precompute 2D rolling 20-day matrices for O(D) HMB calculation instead of O(D^2) groupby
+        piv_net_vol = df.pivot_table(index="date", columns="broker_code", values="net_vol", aggfunc="sum", fill_value=0.0).reindex(all_dates, fill_value=0.0)
+        piv_buy_vol = df.pivot_table(index="date", columns="broker_code", values="buy_vol", aggfunc="sum", fill_value=0.0).reindex(all_dates, fill_value=0.0)
+        piv_buy_val = df.pivot_table(index="date", columns="broker_code", values="buy_val", aggfunc="sum", fill_value=0.0).reindex(all_dates, fill_value=0.0)
+
+        roll_net_vol = piv_net_vol.rolling(20, min_periods=1).sum()
+        roll_buy_vol = piv_buy_vol.rolling(20, min_periods=1).sum()
+        roll_buy_val = piv_buy_val.rolling(20, min_periods=1).sum()
+
+        grouped_by_date = {dt_k: grp for dt_k, grp in df.groupby("date")}
         series: List[Dict[str, Any]] = []
 
         for d in target_dates:
             d_dt = pd.to_datetime(d)
-            # Timestamp UTC+7 00:00:00 WIB dalam epoch milliseconds
             epoch_ms = int(datetime.combine(d_dt.date(), datetime.min.time(), tzinfo=WIB_TZ).timestamp() * 1000)
 
-            # Transaksi hari d
-            df_d = df[df['date'] == d]
-            
-            # Top 3 Net Buy vs Top 3 Net Sell hari d
-            buyers = df_d[df_d['net_val'] > 0].nlargest(3, 'net_val')
-            sellers = df_d[df_d['net_val'] < 0].nsmallest(3, 'net_val') # negatif terkecil
-            
-            top3_buy = float(buyers['net_val'].sum())
-            top3_sell = float(sellers['net_val'].sum())
-            net_flow = round(top3_buy + top3_sell) # Jika buy > sell bernilai positif (akumulasi)
-            
-            # Rolling 20 hari bursa s.d hari d untuk HMB (Harga Modal Akumulator)
-            d_idx = all_dates.index(d)
-            window_dates = all_dates[max(0, d_idx - 19):d_idx + 1]
-            df_window = df[df['date'].isin(window_dates)]
-            
-            acc_window = df_window.groupby('broker_code').agg({
-                'net_vol': 'sum',
-                'buy_vol': 'sum',
-                'buy_val': 'sum'
-            })
-            top_acc = acc_window[acc_window['net_vol'] > 0].nlargest(5, 'net_vol')
-            
-            # Net-Inventory Weighted HMB: Bobot berdasarkan sisa barang riil (net_vol)
-            valid_acc = top_acc[top_acc['buy_vol'] > 0]
-            if not valid_acc.empty:
-                avg_buy_prices = valid_acc['buy_val'] / (valid_acc['buy_vol'] * 100.0)
-                weighted_cost = (valid_acc['net_vol'] * avg_buy_prices).sum()
-                total_net_vol = valid_acc['net_vol'].sum()
-                hmb = round(float(weighted_cost / total_net_vol)) if total_net_vol > 0 else 0
+            df_d = grouped_by_date.get(d)
+            if df_d is not None and not df_d.empty:
+                buyers = df_d[df_d['net_val'] > 0].nlargest(3, 'net_val')
+                sellers = df_d[df_d['net_val'] < 0].nsmallest(3, 'net_val')
+                top3_buy = float(buyers['net_val'].sum())
+                top3_sell = float(sellers['net_val'].sum())
+                net_flow = round(top3_buy + top3_sell)
+                day_gross = float(df_d[df_d['net_val'] > 0]['net_val'].sum())
+                net_flow_pct = round((net_flow / day_gross) * 100.0, 1) if day_gross > 0 else 0.0
             else:
-                hmb = 0
+                top3_buy = 0.0
+                top3_sell = 0.0
+                net_flow = 0
+                net_flow_pct = 0.0
+
+            nv_row = roll_net_vol.loc[d]
+            bv_row = roll_buy_vol.loc[d]
+            bval_row = roll_buy_val.loc[d]
+            pos_nv = nv_row[nv_row > 0]
+            hmb = 0
+            if not pos_nv.empty:
+                top5_idx = pos_nv.nlargest(5).index
+                valid_idx = [idx for idx in top5_idx if bv_row[idx] > 0]
+                if valid_idx:
+                    avg_buy_prices = bval_row[valid_idx] / (bv_row[valid_idx] * 100.0)
+                    weighted_cost = float((nv_row[valid_idx] * avg_buy_prices).sum())
+                    total_net_vol = float(nv_row[valid_idx].sum())
+                    hmb = round(weighted_cost / total_net_vol) if total_net_vol > 0 else 0
 
             series.append({
                 "date": d_dt.strftime("%Y-%m-%d"),
                 "timestamp": epoch_ms,
                 "hmb": hmb,
                 "net_flow": net_flow,
+                "net_flow_pct": net_flow_pct,
                 "top3_buy": top3_buy,
                 "top3_sell": top3_sell,
                 "status": "ACCUM" if net_flow > 0 else "DISTRIB"
@@ -455,15 +459,16 @@ def get_bandarmologi(symbol: str, days_lookback: int = 180) -> Dict[str, Any]:
             "latest_date": latest_item["date"] if latest_item else None,
             "latest_hmb": latest_item["hmb"] if latest_item else 0,
             "latest_net_flow": latest_item["net_flow"] if latest_item else 0,
+            "latest_net_flow_pct": latest_item.get("net_flow_pct", 0.0) if latest_item else 0.0,
             "latest_status": latest_item["status"] if latest_item else "NEUTRAL",
             "total_buy_val": total_buy_val,
             "total_sell_val": total_sell_val,
             "top_buyers": top_buyers_list,
             "top_sellers": top_sellers_list,
-            "market_intelligence": intel,
             "foreign_flow": intel.get("foreign_flow", {}),
             "trade_size": intel.get("trade_size", {}),
             "pasar_nego": intel.get("pasar_nego", {}),
+            "emiten_info": intel.get("emiten_info", {}),
             "notasi_khusus": intel.get("emiten_info", {}).get("notasi_khusus", "")
         }
 
@@ -597,31 +602,46 @@ def get_broksum_range(symbol: str, from_date: Optional[str] = None, to_date: Opt
             "avg_price": avg_p
         })
 
-    # Net Flow Top 3 pada rentang waktu terpilih
+    # Net Flow Top 3 pada rentang waktu terpilih + normalisasi terhadap turnover
     top3_buy = float(buyers.nlargest(3, 'net_val')['net_val'].sum()) if not buyers.empty else 0.0
     top3_sell = float(sellers.nsmallest(3, 'net_val')['net_val'].sum()) if not sellers.empty else 0.0
     net_flow = round(top3_buy + top3_sell)
+    net_flow_pct = round((net_flow / total_buy_val) * 100.0, 1) if total_buy_val > 0 else 0.0
 
-    # Modal bandar akumulator pada rentang waktu terpilih (Net-Inventory Weighted)
-    top_acc = acc[acc['net_vol'] > 0].nlargest(5, 'net_vol')
-    valid_acc = top_acc[top_acc['buy_vol'] > 0]
-    if not valid_acc.empty:
-        avg_buy_prices = valid_acc['buy_val'] / (valid_acc['buy_vol'] * 100.0)
-        weighted_cost = (valid_acc['net_vol'] * avg_buy_prices).sum()
-        total_net_vol = valid_acc['net_vol'].sum()
-        hmb = round(float(weighted_cost / total_net_vol)) if total_net_vol > 0 else 0
-    else:
-        hmb = 0
+    # Modal bandar akumulator pada rentang waktu terpilih (Net-Inventory Weighted + regular range check)
+    reg_low = None
+    reg_high = None
+    try:
+        eng_r = get_db_engine()
+        if eng_r:
+            with eng_r.connect() as conn_r:
+                hl_row = conn_r.execute(
+                    text("""
+                        SELECT MIN(low) AS min_l, MAX(high) AS max_h
+                        FROM harga_saham
+                        WHERE ticker = :ticker AND tanggal >= :start_d AND tanggal <= :end_d
+                          AND low > 0 AND high > 0
+                    """),
+                    {
+                        "ticker": clean_sym,
+                        "start_d": pd.to_datetime(start_dt).date(),
+                        "end_d": pd.to_datetime(end_dt).date(),
+                    },
+                ).fetchone()
+                if hl_row and hl_row[0] and hl_row[1]:
+                    reg_low = float(hl_row[0])
+                    reg_high = float(hl_row[1])
+    except Exception:
+        pass
 
-    # Herfindahl-Hirschman Index (HHI) & Accumulation Asymmetry Ratio (AAR)
-    pos_buyers = acc[acc['net_val'] > 0]
-    neg_sellers = acc[acc['net_val'] < 0]
-    tot_pos_buy = float(pos_buyers['net_val'].sum())
-    tot_neg_sell = abs(float(neg_sellers['net_val'].sum()))
+    hmb_raw, hmb_nego_distorted = calc_net_inventory_hmb(acc, reg_low=reg_low, reg_high=reg_high)
+    hmb = int(round(hmb_raw)) if hmb_raw is not None else 0
 
-    hhi_buy = float(((pos_buyers['net_val'] / tot_pos_buy) ** 2).sum()) if tot_pos_buy > 0 else 0.0
-    hhi_sell = float(((neg_sellers['net_val'].abs() / tot_neg_sell) ** 2).sum()) if tot_neg_sell > 0 else 0.0
-    aar = round(float(hhi_buy / hhi_sell), 2) if hhi_sell > 0 else (2.0 if hhi_buy > 0 else 1.0)
+    # Smoothed & capped Herfindahl-Hirschman Index (HHI) & Accumulation Asymmetry Ratio (AAR)
+    hhi_buy, hhi_sell, aar = calc_hhi_aar(
+        acc[acc['net_val'] > 0]['net_val'].tolist(),
+        acc[acc['net_val'] < 0]['net_val'].tolist(),
+    )
 
     intel = get_stock_market_intelligence(clean_sym)
     range_foreign = dict(intel.get("foreign_flow", {}))
@@ -728,19 +748,21 @@ def get_broksum_range(symbol: str, from_date: Optional[str] = None, to_date: Opt
     summary_dict = {
         "latest_date": pd.to_datetime(end_dt).strftime("%Y-%m-%d"),
         "latest_hmb": hmb,
+        "hmb_nego_distorted": hmb_nego_distorted,
         "latest_net_flow": net_flow,
+        "latest_net_flow_pct": net_flow_pct,
         "latest_status": "ACCUM" if net_flow > 0 else "DISTRIB",
         "aar": aar,
-        "hhi_buy": round(hhi_buy, 4),
-        "hhi_sell": round(hhi_sell, 4),
+        "hhi_buy": hhi_buy,
+        "hhi_sell": hhi_sell,
         "total_buy_val": total_buy_val,
         "total_sell_val": total_sell_val,
         "top_buyers": top_buyers,
         "top_sellers": top_sellers,
-        "market_intelligence": intel,
         "foreign_flow": range_foreign,
         "trade_size": range_trade_size,
         "pasar_nego": range_nego,
+        "emiten_info": intel.get("emiten_info", {}),
         "notasi_khusus": intel.get("emiten_info", {}).get("notasi_khusus", "")
     }
 
@@ -783,17 +805,21 @@ def get_historical_price_table(symbol: str, timeframe: str = "daily", limit: int
             """)
             df_price = pd.read_sql(q_price, conn, params={"ticker": clean_sym})
 
-            # 2. Ambil turnover harian dari broker_summary sebagai fallback jika official_value = 0
-            q_turnover = text("""
-                SELECT date, SUM(buy_val) as brok_turnover
-                FROM broker_summary
-                WHERE ticker = :ticker
-                GROUP BY date
-            """)
-            df_turnover = pd.read_sql(q_turnover, conn, params={"ticker": clean_sym})
+            if df_price.empty:
+                return {"success": True, "symbol": clean_sym, "timeframe": timeframe, "data": []}
 
-        if df_price.empty:
-            return {"success": True, "symbol": clean_sym, "timeframe": timeframe, "data": []}
+            needs_brok_fallback = (df_price["official_value"].fillna(0) <= 0).any()
+            if needs_brok_fallback:
+                min_p_date = str(df_price["date"].min())[:10]
+                q_turnover = text("""
+                    SELECT date, SUM(buy_val) as brok_turnover
+                    FROM broker_summary
+                    WHERE ticker = :ticker AND date >= :min_d
+                    GROUP BY date
+                """)
+                df_turnover = pd.read_sql(q_turnover, conn, params={"ticker": clean_sym, "min_d": min_p_date})
+            else:
+                df_turnover = pd.DataFrame(columns=["date", "brok_turnover"])
 
         df_price['date'] = pd.to_datetime(df_price['date'])
         if not df_turnover.empty:
@@ -858,7 +884,7 @@ def get_historical_price_table(symbol: str, timeframe: str = "daily", limit: int
             val = float(r['turnover'] or 0.0)
 
             if val >= 1e12:
-                val_str = f"{val / 1e12:.2f} B"
+                val_str = f"{val / 1e12:.2f} T"
             elif val >= 1e9:
                 val_str = f"{val / 1e9:.2f} B"
             elif val >= 1e6:
@@ -1024,7 +1050,6 @@ def get_broker_daily_activity(symbol: str, broker_code: str, month_str: Optional
     return {
         "success": True,
         "symbol": clean_sym,
-        "broker": clean_brk,
         "broker_code": clean_brk,
         "month": target_month,
         "available_months": available_months,
@@ -1032,16 +1057,13 @@ def get_broker_daily_activity(symbol: str, broker_code: str, month_str: Optional
         "broker_stats": broker_stats,
         "trading_days": len(days_data),
         "accum_days": buy_days,
-        "monthly_net_val": tot_val,
-        "monthly_net_vol": tot_vol,
         "daily_activity": list(days_data.values()),
         "summary": {
             "total_net_val": tot_val,
             "total_net_vol": tot_vol,
             "buy_days": buy_days,
             "sell_days": sell_days
-        },
-        "days": days_data
+        }
     }
 
 
@@ -1059,12 +1081,11 @@ def get_broker_flow(symbol: str, days: int = 30, metric: str = "val", broker_lis
             "symbol": clean_sym,
             "dates": [],
             "series": {},
-            "series_list": [],
             "top_brokers": [],
             "top_buyers": [],
             "top_sellers": [],
-            "summary": {"net_flow": 0, "total_buy": 0, "total_sell": 0, "status": "NEUTRAL"},
-            "meter": {"acc_pct": 50, "dist_pct": 50, "net_status": "NEUTRAL", "net_flow": 0}
+            "summary": {"net_flow": 0, "total_buy": 0, "total_sell": 0, "aar": 1.0, "status": "NEUTRAL"},
+            "meter": {"acc_pct": 50.0, "dist_pct": 50.0, "status": "NEUTRAL", "net_flow": 0, "aar": 1.0}
         }
 
     all_dates = sorted(df['date'].unique())
@@ -1115,21 +1136,28 @@ def get_broker_flow(symbol: str, days: int = 30, metric: str = "val", broker_lis
             "is_buyer": final_val >= 0
         })
 
-    # Meter Net Distribution vs Net Accumulation
-    tot_pos = float(latest_totals[latest_totals > 0].sum())
-    tot_neg = abs(float(latest_totals[latest_totals < 0].sum()))
-    total_flow = tot_pos + tot_neg
-    acc_pct = round((tot_pos / total_flow) * 100, 1) if total_flow > 0 else 50.0
-    dist_pct = round((tot_neg / total_flow) * 100, 1) if total_flow > 0 else 50.0
+    # Meter Konsentrasi Top-5 Net Buyers vs Top-5 Net Sellers (menggantikan total zero-sum 50/50)
+    pos_series = latest_totals[latest_totals > 0]
+    neg_series = latest_totals[latest_totals < 0]
+    top5_pos = float(pos_series.nlargest(5).sum())
+    top5_neg = abs(float(neg_series.nsmallest(5).sum()))
+    top5_total = top5_pos + top5_neg
+    acc_pct = round((top5_pos / top5_total) * 100.0, 1) if top5_total > 0 else 50.0
+    dist_pct = round(100.0 - acc_pct, 1)
+    _, _, flow_aar = calc_hhi_aar(pos_series.tolist(), neg_series.tolist())
+
+    top5_net = round(top5_pos - top5_neg)
+    flow_status = "ACCUM" if top5_net > 0 else ("DISTRIB" if top5_net < 0 else "NEUTRAL")
 
     top_brokers = list(dict.fromkeys(top_buyers + top_sellers))
     series_dict = {s["broker"]: s["data"] for s in series}
 
     summary_flow = {
-        "net_flow": round(tot_pos - tot_neg),
-        "total_buy": tot_pos,
-        "total_sell": tot_neg,
-        "status": "ACCUM" if tot_pos > tot_neg else "DISTRIB"
+        "net_flow": top5_net,
+        "total_buy": top5_pos,
+        "total_sell": top5_neg,
+        "aar": flow_aar,
+        "status": flow_status
     }
 
     return {
@@ -1139,7 +1167,6 @@ def get_broker_flow(symbol: str, days: int = 30, metric: str = "val", broker_lis
         "days": len(target_dates),
         "dates": dates_str,
         "series": series_dict,
-        "series_list": series,
         "top_brokers": top_brokers,
         "available_brokers": sorted(df['broker_code'].unique().tolist()),
         "top_buyers": top_buyers,
@@ -1148,8 +1175,9 @@ def get_broker_flow(symbol: str, days: int = 30, metric: str = "val", broker_lis
         "meter": {
             "acc_pct": acc_pct,
             "dist_pct": dist_pct,
-            "net_flow": round(tot_pos - tot_neg),
-            "status": "ACCUM" if tot_pos > tot_neg else "DISTRIB"
+            "net_flow": top5_net,
+            "aar": flow_aar,
+            "status": flow_status
         }
     }
 

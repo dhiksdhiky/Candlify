@@ -22,10 +22,12 @@ from server import app
 client = TestClient(app)
 
 def test_trading_plan_full_lifecycle():
-    # 1. Check initial stats
-    res_stats = client.get("/api/trading-plans/stats")
-    assert res_stats.status_code == 200
-    assert "holding_count" in res_stats.json()
+    # 1. Check initial list & summary (stats merged into GET /api/trading-plans)
+    assert client.get("/api/trading-plans/stats").status_code == 404
+    res_init = client.get("/api/trading-plans")
+    assert res_init.status_code == 200
+    assert "summary" in res_init.json()
+    assert "portfolio_heat_pct" in res_init.json()["summary"]
 
     # 2. Create a new Trading Plan (Antri limit order)
     plan_payload = {
@@ -46,7 +48,7 @@ def test_trading_plan_full_lifecycle():
     plan_id = created["data"]["id"]
     assert created["data"]["symbol"] == "BBCA"
     assert created["data"]["lot_size"] > 0
-    assert created["data"]["risk_reward_ratio"] == 2.5  # (11000-10000) / (10000-9600) = 1000 / 400 = 2.5
+    assert created["data"]["risk_reward_ratio"] == pytest.approx(2.18, abs=0.05)  # Fee-aware IDX R:R
 
     try:
         # 3. List plans and check enrichment

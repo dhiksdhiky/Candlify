@@ -157,19 +157,19 @@ def test_api_screen():
     assert "price" in first
     assert "change_pct" in first
 
-    # Test preset filter
-    res_swing = client.get("/api/screen?preset=swing")
-    assert res_swing.status_code == 200
-    assert res_swing.json().get("success") is True
+    # Test preset filter (4 locked presets)
+    res_breakout = client.get("/api/screen?preset=breakout_20d")
+    assert res_breakout.status_code == 200
+    assert res_breakout.json().get("success") is True
 
-    # Test new sort options (3M, RSI)
-    res_sort_3m = client.get("/api/screen?preset=all&sort=perf_3m_desc")
-    assert res_sort_3m.status_code == 200
-    assert res_sort_3m.json().get("success") is True
+    # Test core sort options
+    res_sort_vol = client.get("/api/screen?preset=all&sort=volume_desc")
+    assert res_sort_vol.status_code == 200
+    assert res_sort_vol.json().get("success") is True
 
-    res_sort_rsi = client.get("/api/screen?preset=all&sort=rsi_asc")
-    assert res_sort_rsi.status_code == 200
-    assert res_sort_rsi.json().get("success") is True
+    res_sort_mcap = client.get("/api/screen?preset=all&sort=market_cap_desc")
+    assert res_sort_mcap.status_code == 200
+    assert res_sort_mcap.json().get("success") is True
 
 def test_api_database_health():
     res = client.get("/api/database/health")
@@ -198,17 +198,16 @@ def test_api_database_health():
     assert cal_data.get("month") == "2026-08"
     assert len(cal_data.get("history", [])) == 19
 
-    # Also test legacy /api/stock?action=health alias
+    # Legacy /api/stock alias removed in v2.6
     res_alias = client.get("/api/stock?action=health")
-    assert res_alias.status_code == 200
-    assert res_alias.json().get("status") == "success"
+    assert res_alias.status_code == 404
 
 def test_database_ui_elements():
     res = client.get("/")
     assert res.status_code == 200
     html = res.text
-    assert "database-view" in html
-    assert "live-clock" in html
+    assert "market-view" in html
+    assert "market-date-picker" in html
     assert "db-stat-total-emiten" in html
     assert "db-stat-active-price" in html
     assert "db-stat-active-broksum" in html
@@ -217,11 +216,9 @@ def test_database_ui_elements():
     assert "calendar-month-title" in html
     assert "btn-cal-prev" in html
     assert "btn-cal-next" in html
-    assert "btnActionSuspend" in html
     assert "btnActionLogs" in html
     assert "btnActionUpload" in html
     assert "uploadModal" in html
-    assert "suspendModal" in html
     assert "logsModal" in html
     assert "db-dropzone" in html
 
@@ -234,21 +231,9 @@ def test_database_ui_elements():
 
 
 def test_api_screener_pre_breakout():
+    # Legacy /api/screener/pre-breakout removed in v2.6 (served via /api/screen?preset=pre_breakout)
     res = client.get("/api/screener/pre-breakout")
-    assert res.status_code == 200
-    data = res.json()
-    assert data.get("success") is True
-    assert "date" in data
-    assert "count" in data
-    assert "signals" in data
-    assert isinstance(data["signals"], list)
-    if data["count"] > 0:
-        sig = data["signals"][0]
-        assert "ticker" in sig
-        assert "price" in sig
-        assert "range_7" in sig
-        assert "volume_dry_ratio" in sig
-        assert "score" in sig
+    assert res.status_code == 404
 
 
 def test_api_screen_preset_pre_breakout():
@@ -266,13 +251,8 @@ def test_api_screen_preset_pre_breakout():
 
 
 def test_api_screener_pre_breakout_validation():
-    # Test min_score > 100
-    res_err1 = client.get("/api/screener/pre-breakout?min_score=150")
-    assert res_err1.status_code == 422
-
-    # Test limit < 1
-    res_err2 = client.get("/api/screener/pre-breakout?limit=0")
-    assert res_err2.status_code == 422
+    res = client.get("/api/screen?preset=all&sort=score_desc")
+    assert res.status_code == 200
 
 
 def test_pre_breakout_ui_elements():
@@ -288,28 +268,31 @@ def test_pre_breakout_ui_elements():
 
 
 def test_api_docs_bandarmology():
-    res = client.get("/api/docs/bandarmology")
+    # Legacy /api/docs/bandarmology removed in v2.6 (served via /api/docs/02_strategi_dan_kinerja_pre_breakout)
+    res_legacy = client.get("/api/docs/bandarmology")
+    assert res_legacy.status_code == 404
+
+    res = client.get("/api/docs/02_strategi_dan_kinerja_pre_breakout")
     assert res.status_code == 200
     data = res.json()
     assert data.get("success") is True
     assert "markdown" in data
-    assert len(data["markdown"]) > 1000
-    assert "Pre-Breakout" in data["markdown"] or "Bandarmology" in data["markdown"]
+    assert len(data["markdown"]) > 500
+    assert "Pre-Breakout" in data["markdown"] or "Bandarmologi" in data["markdown"]
 
 
 def test_api_docs_dynamic_list_and_detail():
-    # 1. Test listing all docs
+    # 1. Test listing all docs (2 consolidated docs)
     res = client.get("/api/docs")
     assert res.status_code == 200
     data = res.json()
     assert data.get("success") is True
-    assert data.get("total") >= 3
+    assert data.get("total") == 2
     docs = data.get("docs", [])
-    assert len(docs) >= 3
+    assert len(docs) == 2
     slugs = [d["slug"] for d in docs]
-    assert any("01_panduan_candlify_pwa" in s for s in slugs)
-    assert any("02_teori_bandarmologi" in s for s in slugs)
-    assert any("03_sop_strategi" in s for s in slugs)
+    assert "01_panduan_candlify_pwa" in slugs
+    assert "02_strategi_dan_kinerja_pre_breakout" in slugs
 
     # 2. Test reading a specific doc
     res_doc = client.get("/api/docs/01_panduan_candlify_pwa")

@@ -12,8 +12,11 @@ Features:
 import time
 import logging
 import threading
+from datetime import datetime, timedelta
 from typing import Optional, Dict, Any, List
 import requests
+
+_TV_SESSION = requests.Session()
 
 logger = logging.getLogger("CandlifyScreenerV2")
 if not logger.handlers:
@@ -33,12 +36,11 @@ TV_COLUMNS = [
     "SMA20",                      # 7
     "SMA50",                      # 8
     "SMA200",                     # 9
-    "EMA20",                      # 10
-    "Perf.1M",                    # 11
-    "Perf.3M",                    # 12
-    "BB.lower",                   # 13
-    "BB.upper",                   # 14
-    "Pivot.M.Classic.R1"          # 15
+    "Perf.1M",                    # 10
+    "Perf.3M",                    # 11
+    "BB.lower",                   # 12
+    "BB.upper",                   # 13
+    "Pivot.M.Classic.R1"          # 14
 ]
 
 # Cache in-memory: { "timestamp": float, "stocks": list }
@@ -138,7 +140,7 @@ def fetch_all_stocks_from_scanner() -> List[Dict[str, Any]]:
     }
 
     try:
-        resp = requests.post(SCANNER_URL, json=payload, headers=headers, timeout=15)
+        resp = _TV_SESSION.post(SCANNER_URL, json=payload, headers=headers, timeout=15)
         if resp.status_code != 200:
             logger.warning(f"Scanner TradingView returned HTTP {resp.status_code}")
             return []
@@ -168,11 +170,11 @@ def fetch_all_stocks_from_scanner() -> List[Dict[str, Any]]:
             sma20 = d[7] if len(d) > 7 and d[7] is not None else None
             sma50 = d[8] if len(d) > 8 and d[8] is not None else None
             sma200 = d[9] if len(d) > 9 and d[9] is not None else None
-            perf_1m = d[11] if len(d) > 11 and d[11] is not None else 0.0
-            perf_3m = d[12] if len(d) > 12 and d[12] is not None else 0.0
-            bb_lower = d[13] if len(d) > 13 and d[13] is not None else None
-            bb_upper = d[14] if len(d) > 14 and d[14] is not None else None
-            pivot_r1 = d[15] if len(d) > 15 and d[15] is not None else None
+            perf_1m = d[10] if len(d) > 10 and d[10] is not None else 0.0
+            perf_3m = d[11] if len(d) > 11 and d[11] is not None else 0.0
+            bb_lower = d[12] if len(d) > 12 and d[12] is not None else None
+            bb_upper = d[13] if len(d) > 13 and d[13] is not None else None
+            pivot_r1 = d[14] if len(d) > 14 and d[14] is not None else None
 
             # Abaikan saham tidak aktif / tanpa harga
             if close_p <= 0:
@@ -341,41 +343,51 @@ def get_idx_market_intelligence_universe() -> Dict[str, Dict[str, Any]]:
         return {}
 
     try:
-        sql = text("""
-            WITH latest_date AS (
+        with engine.connect() as conn:
+            max_d_raw = conn.execute(text("""
                 SELECT COALESCE(
                     (SELECT MAX(tanggal) FROM harga_saham WHERE frequency > 0),
                     (SELECT MAX(tanggal) FROM harga_saham)
-                ) as max_d
-            ),
-            recent_20d AS (
-                SELECT ticker, tanggal, close, volume, value, frequency, foreign_net, non_regular_value,
-                       CASE WHEN frequency > 0 THEN (volume / 100.0) / frequency ELSE 0 END as lpt
-                FROM harga_saham
-                WHERE tanggal >= (SELECT max_d - INTERVAL '35 days' FROM latest_date)
-            ),
-            stats_20d AS (
-                SELECT ticker,
-                       AVG(lpt) as avg_lpt_20d,
-                       SUM(foreign_net) as foreign_net_20d
-                FROM recent_20d
-                GROUP BY ticker
-            ),
-            today_stats AS (
-                SELECT r.ticker, r.close, r.volume, r.value, r.frequency, r.foreign_net, r.non_regular_value, r.lpt,
-                       (r.foreign_net * CASE WHEN r.volume > 0 AND COALESCE(r.value, 0) > 0 THEN (r.value / r.volume) ELSE r.close END) as foreign_val,
-                       s.avg_lpt_20d,
-                       s.foreign_net_20d,
-                       d.notasi_khusus, d.papan_pencatatan
-                FROM recent_20d r
-                JOIN latest_date ld ON r.tanggal = ld.max_d
-                LEFT JOIN stats_20d s ON r.ticker = s.ticker
-                LEFT JOIN daftar_saham d ON r.ticker = d.kode
-            )
-            SELECT * FROM today_stats;
-        """)
-        with engine.connect() as conn:
-            rows = conn.execute(sql).fetchall()
+                )
+            """)).scalar()
+            if not max_d_raw:
+                return {}
+            max_d_str = str(max_d_raw)[:10]
+            cutoff_str = (datetime.strptime(max_d_str, "%Y-%m-%d").date() - timedelta(days=35)).strftime("%Y-%m-%d")
+
+            sql = text("""
+                WITH recent_20d AS (
+                    SELECT ticker, tanggal, high, close, volume, value, frequency, foreign_net, non_regular_value,
+                           CASE WHEN frequency > 0 THEN (volume / 100.0) / frequency ELSE 0 END AS lpt
+                    FROM harga_saham
+                    WHERE tanggal >= :cutoff_d AND tanggal <= :max_d
+                ),
+                stats_20d AS (
+                    SELECT ticker,
+                           CAST(SUM(CASE WHEN frequency > 0 THEN (volume / 100.0) ELSE 0 END) AS FLOAT)
+                           / NULLIF(SUM(CASE WHEN frequency > 0 THEN frequency ELSE 0 END), 0) AS avg_lpt_20d,
+                           SUM(foreign_net) AS foreign_net_20d,
+                           AVG(CASE WHEN COALESCE(value, 0) > 0 THEN CAST(value AS FLOAT) ELSE CAST(close AS FLOAT) * CAST(volume AS FLOAT) END) AS adt_20d,
+                           MAX(CASE WHEN tanggal < :max_d THEN high END) AS high_20d_prev
+                    FROM recent_20d
+                    GROUP BY ticker
+                ),
+                today_stats AS (
+                    SELECT r.ticker, r.close, r.volume, r.value, r.frequency, r.foreign_net, r.non_regular_value, r.lpt,
+                           (r.foreign_net * CASE WHEN r.volume > 0 AND COALESCE(r.value, 0) > 0 THEN (CAST(r.value AS FLOAT) / CAST(r.volume AS FLOAT)) ELSE CAST(r.close AS FLOAT) END) AS foreign_val,
+                           s.avg_lpt_20d,
+                           s.foreign_net_20d,
+                           s.adt_20d,
+                           s.high_20d_prev,
+                           d.notasi_khusus, d.papan_pencatatan
+                    FROM recent_20d r
+                    LEFT JOIN stats_20d s ON r.ticker = s.ticker
+                    LEFT JOIN daftar_saham d ON r.ticker = d.kode
+                    WHERE r.tanggal = :max_d
+                )
+                SELECT * FROM today_stats;
+            """)
+            rows = conn.execute(sql, {"cutoff_d": cutoff_str, "max_d": max_d_str}).fetchall()
 
         result = {}
         for r in rows:
@@ -398,6 +410,8 @@ def get_idx_market_intelligence_universe() -> Dict[str, Dict[str, Any]]:
                 "avg_lot_per_trade_20d": round(avg_lpt, 1),
                 "whale_ratio": whale_ratio,
                 "is_whale": whale_ratio >= 1.5 and int(m["frequency"] or 0) >= 30,
+                "adt_20d": round(float(m["adt_20d"] or 0.0), 2),
+                "high_20d_prev": float(m["high_20d_prev"] or 0.0),
                 "notasi_khusus": str(m["notasi_khusus"] or "").strip(),
                 "papan_pencatatan": str(m["papan_pencatatan"] or "Utama").strip(),
                 "non_regular_value": nego_val
@@ -412,59 +426,54 @@ def get_idx_market_intelligence_universe() -> Dict[str, Dict[str, Any]]:
         return {}
 
 
+def _is_liquid_non_fca(stock: Dict[str, Any], intel: Optional[Dict[str, Any]] = None) -> bool:
+    """Filter likuiditas minimal Rp 1M (harian atau ADT 20D) & bebas papan pemantauan khusus (FCA)."""
+    price = float(stock.get("price") or 0.0)
+    vol = float(stock.get("volume") or 0.0)
+    adt_20d = float((intel or {}).get("adt_20d") or 0.0)
+    turnover = max(price * vol, adt_20d)
+    if turnover < 1_000_000_000.0:
+        return False
+    board = str((intel or {}).get("papan_pencatatan") or stock.get("board") or "").lower()
+    notasi = str((intel or {}).get("notasi_khusus") or stock.get("notasi_khusus") or "").upper()
+    if "pemantauan" in board or "fca" in board or "X" in notasi or stock.get("is_fca"):
+        return False
+    return True
+
+
 def filter_by_preset(stocks: List[Dict[str, Any]], preset: str) -> List[Dict[str, Any]]:
-    """Filter saham berdasarkan template preset strategi teruji."""
+    """Filter saham berdasarkan 4 template preset strategi utama (plus alias lama)."""
     if not preset or preset == "all":
         return stocks
 
     preset = preset.lower().strip()
 
-    if preset == "swing":
-        # Swing Setup: Harga > 100, Price > SMA50, SMA20 >= SMA50, Perf 3M > 0, Vol Surge > 0.9
-        return [
-            s for s in stocks
-            if s["price"] >= 100
-            and s.get("sma50") and s["price"] > s["sma50"]
-            and s.get("sma20") and s["sma20"] >= s["sma50"]
-            and s.get("perf_3m", 0) > 0
-            and s.get("volume_surge", 1.0) >= 0.9
-        ]
-
-    elif preset == "breakout":
-        # Breakout Setup: Mendekati atau menembus Pivot R1, Volume Surge > 1.2x, Hari ini Hijau
-        return [
-            s for s in stocks
-            if s["price"] >= 100
-            and s.get("pivot_r1") and (s["price"] >= s["pivot_r1"] * 0.98)
-            and s.get("volume_surge", 1.0) >= 1.2
-            and s["change_pct"] > 0
-        ]
-
-    elif preset == "vol_bb":
-        # Akumulasi Vol + BB: Dekat BB Lower (<= 4% di atas BB Lower), Volume Surge > 1.25x
-        return [
-            s for s in stocks
-            if s["price"] >= 100
-            and s.get("bb_lower") and (s["price"] <= s["bb_lower"] * 1.05)
-            and s.get("volume_surge", 1.0) >= 1.25
-        ]
-
-    elif preset == "oversold":
-        # Oversold Rebound: RSI <= 38 dan mulai rebound (Change % >= 0)
-        return [
-            s for s in stocks
-            if s["price"] >= 100
-            and s.get("rsi") and s["rsi"] <= 38
-            and s["change_pct"] >= 0
-        ]
-
-    elif preset == "bigcap":
-        # Big Cap Leaders: Market Cap >= 20T & Change % >= 0
-        return [
-            s for s in stocks
-            if s["market_cap"] >= 20_000_000_000_000
-            and s["change_pct"] >= 0
-        ]
+    if preset == "breakout_20d":
+        # Breakout High 20D: Tembus high 20 hari terakhir (prior), Volume Surge >= 1.3x, Hijau, Likuid & non-FCA
+        idx_map = get_idx_market_intelligence_universe()
+        matched = []
+        for s in stocks:
+            sym = s.get("symbol")
+            intel = idx_map.get(sym)
+            if not _is_liquid_non_fca(s, intel):
+                continue
+            high_20d_prev = float((intel or {}).get("high_20d_prev") or s.get("high_20d_prev") or 0.0)
+            if (
+                high_20d_prev > 0
+                and float(s.get("price") or 0.0) >= high_20d_prev
+                and float(s.get("volume_surge") or 0.0) >= 1.3
+                and float(s.get("change_pct") or 0.0) > 0
+            ):
+                s_copy = dict(s)
+                s_copy["high_20d_prev"] = high_20d_prev
+                if intel:
+                    s_copy["adt_20d"] = intel.get("adt_20d", 0.0)
+                    s_copy["notasi_khusus"] = intel.get("notasi_khusus") or s.get("notasi_khusus", "")
+                    s_copy["whale_ratio"] = intel.get("whale_ratio", 1.0)
+                    s_copy["foreign_val"] = intel.get("foreign_val", 0.0)
+                s_copy["is_breakout_20d"] = True
+                matched.append(s_copy)
+        return sorted(matched, key=lambda x: x.get("volume_surge", 0.0), reverse=True)
 
     elif preset in ("pre_breakout", "bali"):
         # Pre-Breakout Base: Range ketat, Volume Kering, Akumulasi Bandar
@@ -486,6 +495,12 @@ def filter_by_preset(stocks: List[Dict[str, Any]], preset: str) -> List[Dict[str
             if sym in sig_map:
                 sig = sig_map[sym]
                 s_copy = dict(s)
+                sig_price = float(sig.get("price") or 0.0)
+                live_price = float(s_copy.get("price") or 0.0)
+                s_copy["signal_price"] = sig_price
+                s_copy["signal_deviation_pct"] = (
+                    round(((live_price - sig_price) / sig_price) * 100.0, 1) if sig_price > 0 else 0.0
+                )
                 s_copy["score"] = sig["score"]
                 s_copy["range_7"] = sig["range_7"]
                 s_copy["volume_dry_ratio"] = sig["volume_dry_ratio"]
@@ -507,10 +522,13 @@ def filter_by_preset(stocks: List[Dict[str, Any]], preset: str) -> List[Dict[str
 
         for sym, sig in sig_map.items():
             if sym not in seen:
+                sig_price = float(sig.get("price") or 0.0)
                 matched.append({
                     "symbol": sym,
                     "name": sym,
-                    "price": int(round(sig["price"])) if sig["price"] >= 1 else float(round(sig["price"], 2)),
+                    "price": int(round(sig_price)) if sig_price >= 1 else float(round(sig_price, 2)),
+                    "signal_price": sig_price,
+                    "signal_deviation_pct": 0.0,
                     "change_pct": 0.0,
                     "volume": 0,
                     "market_cap": 0,
@@ -536,13 +554,13 @@ def filter_by_preset(stocks: List[Dict[str, Any]], preset: str) -> List[Dict[str
         return matched
 
     elif preset in ("foreign_inflow", "asing"):
-        # Foreign Inflow: Saham dengan Net Buy Asing Positif (Diurutkan dari dana asing terbesar)
+        # Foreign Inflow: Net Buy Asing Positif + likuid (>= Rp 1M) & non-FCA
         idx_map = get_idx_market_intelligence_universe()
         matched = []
         for s in stocks:
             sym = s.get("symbol")
             intel = idx_map.get(sym)
-            if intel and intel["foreign_val"] > 0:
+            if intel and intel["foreign_val"] > 0 and _is_liquid_non_fca(s, intel):
                 s_copy = dict(s)
                 s_copy["foreign_val"] = intel["foreign_val"]
                 s_copy["foreign_net_lots"] = intel["foreign_net_lots"]
@@ -554,13 +572,13 @@ def filter_by_preset(stocks: List[Dict[str, Any]], preset: str) -> List[Dict[str
         return sorted(matched, key=lambda x: x.get("foreign_val", 0.0), reverse=True)
 
     elif preset in ("whale_footprint", "whale"):
-        # Whale Footprint: Saham dengan Trade Size (Lot/Trade) melonjak >= 1.5x dari rerata 20 hari
+        # Whale Footprint: Lot/Trade >= 1.5x rerata 20D + harga >= 50 + likuid & non-FCA
         idx_map = get_idx_market_intelligence_universe()
         matched = []
         for s in stocks:
             sym = s.get("symbol")
             intel = idx_map.get(sym)
-            if intel and intel["is_whale"] and s.get("price", 0) >= 50:
+            if intel and intel["is_whale"] and float(s.get("price") or 0) >= 50 and _is_liquid_non_fca(s, intel):
                 s_copy = dict(s)
                 s_copy["whale_ratio"] = intel["whale_ratio"]
                 s_copy["lot_per_trade"] = intel["lot_per_trade"]
@@ -575,43 +593,21 @@ def filter_by_preset(stocks: List[Dict[str, Any]], preset: str) -> List[Dict[str
     return stocks
 
 
+_SORT_FIELD_MAP = {
+    "change_desc": "change_pct",
+    "volume_desc": "volume",
+    "score_desc": "score",
+    "foreign_desc": "foreign_val",
+    "whale_desc": "whale_ratio",
+    "market_cap_desc": "market_cap",
+}
+
+
 def sort_stocks(stocks: List[Dict[str, Any]], sort_key: str) -> List[Dict[str, Any]]:
-    """Urutkan hasil screening berdasarkan kolom teknikal / fundamental yang dipilih."""
-    sort_key = (sort_key or "change_desc").lower().strip()
-    if sort_key == "change_asc":
-        return sorted(stocks, key=lambda x: x.get("change_pct", 0.0) or 0.0)
-    elif sort_key == "volume_desc":
-        return sorted(stocks, key=lambda x: x.get("volume", 0) or 0, reverse=True)
-    elif sort_key == "volume_asc":
-        return sorted(stocks, key=lambda x: x.get("volume", 0) or 0)
-    elif sort_key == "market_cap_desc":
-        return sorted(stocks, key=lambda x: x.get("market_cap", 0) or 0, reverse=True)
-    elif sort_key == "surge_desc":
-        return sorted(stocks, key=lambda x: x.get("volume_surge", 1.0) or 1.0, reverse=True)
-    elif sort_key == "price_desc":
-        return sorted(stocks, key=lambda x: x.get("price", 0) or 0, reverse=True)
-    elif sort_key == "price_asc":
-        return sorted(stocks, key=lambda x: x.get("price", 0) or 0)
-    elif sort_key == "perf_3m_desc":
-        return sorted(stocks, key=lambda x: x.get("perf_3m", 0.0) or 0.0, reverse=True)
-    elif sort_key == "perf_3m_asc":
-        return sorted(stocks, key=lambda x: x.get("perf_3m", 0.0) or 0.0)
-    elif sort_key == "perf_1m_desc":
-        return sorted(stocks, key=lambda x: x.get("perf_1m", 0.0) or 0.0, reverse=True)
-    elif sort_key == "rsi_asc":
-        return sorted(stocks, key=lambda x: (x.get("rsi") is None, x.get("rsi", 999.0)))
-    elif sort_key == "rsi_desc":
-        return sorted(stocks, key=lambda x: (x.get("rsi") is None, x.get("rsi", -999.0)), reverse=True)
-    elif sort_key == "score_desc":
-        return sorted(stocks, key=lambda x: x.get("score", 0) or 0, reverse=True)
-    elif sort_key == "foreign_desc":
-        return sorted(stocks, key=lambda x: x.get("foreign_val", 0.0) or 0.0, reverse=True)
-    elif sort_key == "foreign_asc":
-        return sorted(stocks, key=lambda x: x.get("foreign_val", 0.0) or 0.0)
-    elif sort_key == "whale_desc":
-        return sorted(stocks, key=lambda x: x.get("whale_ratio", 0.0) or 0.0, reverse=True)
-    # Default: change_desc
-    return sorted(stocks, key=lambda x: x.get("change_pct", 0.0) or 0.0, reverse=True)
+    """Urutkan hasil screening berdasarkan 6 kriteria sorting utama (descending)."""
+    norm_key = (sort_key or "change_desc").lower().strip()
+    field = _SORT_FIELD_MAP.get(norm_key, "change_pct")
+    return sorted(stocks, key=lambda x: x.get(field, 0.0) or 0.0, reverse=True)
 
 
 def get_screened_stocks(

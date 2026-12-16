@@ -438,12 +438,16 @@ class CandlifyChart {
     constructor() {
         this.chart = null;
         this.currentSymbol = 'BBRI';
-        this.currentInterval = '4h';
+        this.currentInterval = '1d';
         
         // Screener & Rapid Navigation State
-        this.currentView = 'screener'; // 'screener' | 'chart'
+        this.currentView = 'screener';
         this.previousView = 'screener';
+        this.activePortfolioSubtab = 'watchlist';
         this._navigatedToChartFromApp = false;
+        this._loadedFlags = { screener: false, market: false, watchlist: false, plans: false, health: false, docs: false };
+        this._lastChartLoadedKey = null;
+        this.portfolioSummary = null;
         this.screenerStocks = [];
         this.currentFilteredStocks = [];
         this.activeNavigationList = ['BBRI'];
@@ -540,12 +544,11 @@ class CandlifyChart {
             filterModalBackdrop: document.getElementById('filter-modal-backdrop'),
             closeFilterModal: document.getElementById('close-filter-modal'),
             btnResetFilters: document.getElementById('btn-reset-filters'),
-            btnApplyFilters: document.getElementById('btn-apply-filters'),
 
-            // ── Watchlist View Elements ──
+            // ── Portfolio View Elements (Watchlist + Trading Plan) ──
             watchlistView: document.getElementById('watchlist-view'),
+            portfolioSubtabBtns: document.querySelectorAll('.portfolio-subtab'),
             watchlistCountBadge: document.getElementById('watchlist-count-badge'),
-            btnRiskSettings: document.getElementById('btn-risk-settings'),
             btnOpenAddWatchlist: document.getElementById('btn-open-add-watchlist'),
             btnEmptyAddWatchlist: document.getElementById('btn-empty-add-watchlist'),
             watchlistCategories: document.getElementById('watchlist-categories'),
@@ -580,22 +583,16 @@ class CandlifyChart {
             btnSubmitAddCat: document.getElementById('btn-submit-add-cat'),
             categoryMgmtItems: document.getElementById('category-mgmt-items'),
 
-            // ── Database / Dashboard View Elements ──
-            databaseView: document.getElementById('database-view') || document.getElementById('home-view'),
-            homeView: document.getElementById('database-view') || document.getElementById('home-view'),
+            // ── Market View & System Health Elements ──
+            marketView: document.getElementById('market-view'),
+            marketDatePicker: document.getElementById('market-date-picker'),
+            btnMarketDatePrev: document.getElementById('btn-market-date-prev'),
+            btnMarketDateNext: document.getElementById('btn-market-date-next'),
+            btnMarketDateLatest: document.getElementById('btn-market-date-latest'),
             dbStatTotalEmiten: document.getElementById('db-stat-total-emiten'),
             dbStatActivePrice: document.getElementById('db-stat-active-price'),
             dbStatActiveBroksum: document.getElementById('db-stat-active-broksum'),
             dbStatDateRange: document.getElementById('db-stat-date-range'),
-            dbStatWlCount: document.getElementById('db-stat-wl-count'),
-            dbStatRiskNominal: document.getElementById('db-stat-risk-nominal'),
-            dbStatCapitalSub: document.getElementById('db-stat-capital-sub'),
-            dbStatFeedSource: document.getElementById('db-stat-feed-source'),
-            btnDbGoScreener: document.getElementById('btn-db-go-screener') || document.getElementById('btn-home-go-screener'),
-            btnDbGoWatchlist: document.getElementById('btn-db-go-watchlist') || document.getElementById('btn-home-go-watchlist'),
-            btnDbGoSettingsRisk: document.getElementById('btn-db-go-settings-risk'),
-            btnDbGoSettingsFeed: document.getElementById('btn-db-go-settings-feed'),
-            homeWatchlistCount: document.getElementById('db-stat-wl-count') || document.getElementById('home-watchlist-count'),
             calendarGrid: document.getElementById('calendar-grid'),
             calendarMonthTitle: document.getElementById('calendar-month-title'),
             dbCalendarCard: document.getElementById('db-calendar-card'),
@@ -603,9 +600,6 @@ class CandlifyChart {
             btnCalNext: document.getElementById('btn-cal-next'),
             // Daily Market Insight (Foreign Flow + Multi-Broker Radar)
             dbDailyInsightCard: document.getElementById('db-daily-insight-card'),
-            dbInsightHeaderToggle: document.getElementById('db-insight-header-toggle'),
-            dailyInsightTabsWrap: document.getElementById('daily-insight-tabs-wrap'),
-            btnToggleDailyInsight: document.getElementById('btn-toggle-daily-insight'),
             dailyInsightBody: document.getElementById('daily-insight-body'),
             dailyInsightDateLabel: document.getElementById('daily-insight-date-label'),
             dailyInsightTabs: document.querySelectorAll('.db-insight-tab'),
@@ -634,18 +628,13 @@ class CandlifyChart {
             brokerRadarRatioSub: document.getElementById('broker-radar-ratio-sub'),
             brokerRadarTopBuy: document.getElementById('broker-radar-top-buy'),
             brokerRadarTopSell: document.getElementById('broker-radar-top-sell'),
-            btnActionSuspend: document.getElementById('btnActionSuspend'),
             btnActionLogs: document.getElementById('btnActionLogs'),
             btnActionUpload: document.getElementById('btnActionUpload'),
-            badgeSuspendCount: document.getElementById('badgeSuspendCount'),
             badgeLogsCount: document.getElementById('badgeLogsCount'),
             uploadModal: document.getElementById('uploadModal'),
-            suspendModal: document.getElementById('suspendModal'),
             logsModal: document.getElementById('logsModal'),
             closeUploadModal: document.querySelector('.close-upload-modal'),
-            closeSuspendModal: document.querySelector('.close-suspend-modal'),
             closeLogsModal: document.querySelector('.close-logs-modal'),
-            suspendModalContent: document.getElementById('suspendModalContent'),
             logsModalContent: document.getElementById('logsModalContent'),
             dbDropzone: document.getElementById('db-dropzone'),
             dbFileInput: document.getElementById('db-fileInput'),
@@ -653,7 +642,6 @@ class CandlifyChart {
             uploadForm: document.getElementById('uploadForm'),
             btnDbUploadSubmit: document.getElementById('btnDbUploadSubmit'),
             dbUploadStatus: document.getElementById('db-uploadStatus'),
-            liveClock: document.getElementById('live-clock'),
             dbServerStatus: document.getElementById('db-server-status'),
             dbEngineStatus: document.getElementById('db-engine-status'),
             dbEngineDot: document.getElementById('db-engine-dot'),
@@ -661,8 +649,6 @@ class CandlifyChart {
 
             // ── Settings View Elements ──
             settingsView: document.getElementById('settings-view'),
-            radioSourceNeon: document.getElementById('radio-source-neon'),
-            radioSourceYahoo: document.getElementById('radio-source-yahoo'),
             settingInputCapital: document.getElementById('setting-input-capital'),
             settingCapitalHint: document.getElementById('setting-capital-hint'),
             settingSliderPct: document.getElementById('setting-slider-pct'),
@@ -674,19 +660,6 @@ class CandlifyChart {
             // ── Floating Glass Bottom Navigation ──
             floatingBottomNav: document.getElementById('floating-bottom-nav'),
             navBtns: document.querySelectorAll('.nav-btn'),
-
-            // ── Risk Settings Modal Elements (Quick Access) ──
-            riskModal: document.getElementById('risk-modal'),
-            riskModalBackdrop: document.getElementById('risk-modal-backdrop'),
-            closeRiskModal: document.getElementById('close-risk-modal'),
-            btnCancelRisk: document.getElementById('btn-cancel-risk'),
-            btnSubmitRisk: document.getElementById('btn-submit-risk'),
-            riskInputCapital: document.getElementById('risk-input-capital'),
-            riskCapitalHint: document.getElementById('risk-capital-hint'),
-            riskSliderPct: document.getElementById('risk-slider-pct'),
-            riskPctBadge: document.getElementById('risk-pct-badge'),
-            riskPreviewNominal: document.getElementById('risk-preview-nominal'),
-            riskSelectCategory: document.getElementById('risk-select-category'),
 
             // ── Journal View Elements ──
             journalView: document.getElementById('journal-view'),
@@ -703,6 +676,8 @@ class CandlifyChart {
             statAntriCount: document.getElementById('stat-antri-count'),
             statWinRate: document.getElementById('stat-win-rate'),
             statRealizedPnl: document.getElementById('stat-realized-pnl'),
+            statPortfolioHeat: document.getElementById('stat-portfolio-heat'),
+            statRemainingCash: document.getElementById('stat-remaining-cash'),
 
             // ── Plan Modal Elements ──
             planModal: document.getElementById('plan-modal'),
@@ -712,10 +687,11 @@ class CandlifyChart {
             btnCancelPlan: document.getElementById('btn-cancel-plan'),
             btnSubmitPlan: document.getElementById('btn-submit-plan'),
             planModalId: document.getElementById('plan-modal-id'),
+            planModalHeatSummary: document.getElementById('plan-modal-heat-summary'),
+            planOverRiskWarning: document.getElementById('plan-over-risk-warning'),
             planInputSymbol: document.getElementById('plan-input-symbol'),
             planSelectCategory: document.getElementById('plan-select-category'),
             planSelectStatus: document.getElementById('plan-select-status'),
-            planSelectOrderType: document.getElementById('plan-select-order-type'),
             planInputEntry: document.getElementById('plan-input-entry'),
             planInputSl: document.getElementById('plan-input-sl'),
             planInputTp1: document.getElementById('plan-input-tp1'),
@@ -773,6 +749,7 @@ class CandlifyChart {
             tfOptions: document.querySelectorAll('.tf-opt'),
             
             // Toolbar Actions
+            btnChartCreatePlan: document.getElementById('btn-chart-create-plan'),
             btnDraw: document.getElementById('btn-draw'),
             btnIndicator: document.getElementById('btn-indicator'),
             btnResetOverlays: document.getElementById('btn-reset-overlays'),
@@ -841,16 +818,11 @@ class CandlifyChart {
             intelNegoVal: document.getElementById('intel-nego-val'),
             intelNegoSubtext: document.getElementById('intel-nego-subtext'),
 
-            // Market Intelligence Clickable Cards & Detail Modal
+            // Market Intelligence Clickable Cards & Inline Crossing Detail
             cardIntelForeign: document.getElementById('card-intel-foreign'),
             cardIntelWhaleNego: document.getElementById('card-intel-whale-nego'),
-            intelDetailModal: document.getElementById('intel-detail-modal'),
-            intelDetailBackdrop: document.getElementById('intel-detail-backdrop'),
-            intelModalTitle: document.getElementById('intel-modal-title'),
-            intelModalSubtitle: document.getElementById('intel-modal-subtitle'),
-            intelModalBody: document.getElementById('intel-modal-body'),
-            closeIntelModal: document.getElementById('close-intel-modal'),
-            btnCloseIntelModal: document.getElementById('btn-close-intel-modal'),
+            intelCrossingInline: document.getElementById('intel-crossing-inline'),
+            intelCrossingChevron: document.getElementById('intel-crossing-chevron'),
 
             // Order Flow & Intelligence Sub-Tabs
             broksumTabBtns: document.querySelectorAll('.broksum-tab-btn'),
@@ -903,45 +875,45 @@ class CandlifyChart {
         this.init();
     }
     
-    init() {
+    ensureChartInitialized() {
+        if (this.chart) return true;
         if (!window.klinecharts) {
             console.error('KLineCharts library not loaded!');
-            return;
+            return false;
         }
-        
-        // 1. Inisialisasi Chart Canvas KLineCharts v9
         this.chart = window.klinecharts.init('chart-container', {
             styles: this.getChartStyles()
         });
-        
-        // P1 #8: Set Timezone ke Asia/Jakarta (WIB)
         if (typeof this.chart.setTimezone === 'function') {
             this.chart.setTimezone('Asia/Jakarta');
         }
-        
-        // 2. Tambahkan Sub-Pane Volume (VOL) secara default (Tinggi responsif untuk mobile PWA)
         const isMobile = window.innerWidth <= 768;
-        const defaultVolHeight = isMobile ? 110 : 85;
+        const defaultVolHeight = isMobile ? 70 : 85;
         this.chart.createIndicator('VOL', false, { id: 'pane_vol', height: defaultVolHeight });
-        
-        // 3. Pasang Event Listeners, Mobile Gestures, & Sinkronkan UI SnR
-        this.setupEvents();
         this.setupMobileChartGestures();
+        this.updateSnrUi();
+        return true;
+    }
+
+    init() {
+        // 1. Pasang Event Listeners ringan (KLineCharts di-init lazy saat masuk chart)
+        this.setupEvents();
         this.setupToolEvents();
         this.setupScreenerEvents();
         this.setupWatchlistEvents();
         this.setupSettingsEvents();
         this.setupJournalEvents();
         this.setupDatabaseEvents();
-        this.updateSnrUi();
-        
-        // 4. Periksa apakah user membuka langsung emiten spesifik via URL Hash (misal: #BBRI)
+
+        // 2. Muat pengaturan risiko ringan terlebih dahulu
+        this.fetchRiskSettings();
+
+        // 3. Routing awal berdasarkan URL Hash (4 Tab + Chart)
         const hash = (window.location.hash || '').replace('#', '').trim().toUpperCase();
-        if (hash === 'HOME' || hash === 'DATABASE') {
-            this.switchView('database');
-        } else if (hash === 'WATCHLIST') {
+        if (hash === 'MARKET' || hash === 'HOME' || hash === 'DATABASE') {
+            this.switchView('market');
+        } else if (hash === 'PORTFOLIO' || hash === 'WATCHLIST') {
             this.switchView('watchlist');
-            this.loadData(this.currentSymbol, this.currentInterval);
         } else if (hash === 'JOURNAL' || hash === 'PLAN') {
             this.switchView('journal');
         } else if (hash === 'SETTINGS') {
@@ -953,20 +925,9 @@ class CandlifyChart {
             this.renderQuickChipsFromList(this.activeNavigationList, hash);
             this.updateNavIndex();
             this.switchView('chart', false, hash);
-            this.loadData(this.currentSymbol, this.currentInterval);
         } else {
-            // Default: Tampilkan Screener View sebagai layar utama
             this.switchView('screener');
-            // Preload candlestick emiten default di background agar instan saat dibuka
-            this.loadData(this.currentSymbol, this.currentInterval);
         }
-
-        // 5. Muat data screener 880+ saham BEI, kategori watchlist, settings risiko, watchlist, dan trading plan
-        this.fetchScreenerData();
-        this.fetchWatchlistCategories();
-        this.fetchRiskSettings();
-        this.fetchWatchlist();
-        this.fetchTradingPlans();
     }
     
     getChartStyles() {
@@ -1463,6 +1424,14 @@ class CandlifyChart {
     }
 
     setupToolEvents() {
+        // 0. Quick + Plan Handoff from Chart View
+        if (this.dom.btnChartCreatePlan) {
+            this.dom.btnChartCreatePlan.addEventListener('click', (e) => {
+                e.stopPropagation();
+                this.openChartCreatePlan();
+            });
+        }
+
         // 1. Open Drawing Tools Sheet
         if (this.dom.btnDraw) {
             this.dom.btnDraw.addEventListener('click', () => {
@@ -1622,7 +1591,7 @@ class CandlifyChart {
         }
 
         if (this.dom.toggleEma) {
-            this.dom.toggleEma.addEventListener('click', () => this.toggleIndicator('EMA', 'candle_pane', this.dom.toggleEma));
+            this.dom.toggleEma.addEventListener('click', () => this.toggleIndicator('EMA', 'candle_pane', this.dom.toggleEma, {}, [20, 50, 200]));
         }
         if (this.dom.toggleBoll) {
             this.dom.toggleBoll.addEventListener('click', () => this.toggleIndicator('BOLL', 'candle_pane', this.dom.toggleBoll));
@@ -1631,7 +1600,7 @@ class CandlifyChart {
             this.dom.toggleMacd.addEventListener('click', () => this.toggleIndicator('MACD', 'pane_macd', this.dom.toggleMacd, { height: 90 }));
         }
         if (this.dom.toggleRsi) {
-            this.dom.toggleRsi.addEventListener('click', () => this.toggleIndicator('RSI', 'pane_rsi', this.dom.toggleRsi, { height: 80 }));
+            this.dom.toggleRsi.addEventListener('click', () => this.toggleIndicator('RSI', 'pane_rsi', this.dom.toggleRsi, { height: 80 }, [14]));
         }
 
         // Setup Filter Rentang Tanggal Broksum
@@ -2325,27 +2294,13 @@ class CandlifyChart {
             this.dom.broksumDateTo.addEventListener('change', onDateChange);
         }
 
-        // Market Intelligence Card Click Handlers & Modal Listeners
-        if (this.dom.cardIntelForeign) {
-            this.dom.cardIntelForeign.addEventListener('click', (e) => {
-                e.stopPropagation();
-                this.openIntelDetailModal('foreign');
-            });
-        }
+        // Market Intelligence Card Click Handlers (Inline Crossing Accordion)
         if (this.dom.cardIntelWhaleNego) {
             this.dom.cardIntelWhaleNego.addEventListener('click', (e) => {
+                if (e.target.closest('#btn-inline-nego-doc')) return;
                 e.stopPropagation();
-                this.openIntelDetailModal('trade_nego');
+                this.toggleInlineCrossingDetail();
             });
-        }
-        if (this.dom.closeIntelModal) {
-            this.dom.closeIntelModal.addEventListener('click', () => this.closeIntelDetailModal());
-        }
-        if (this.dom.btnCloseIntelModal) {
-            this.dom.btnCloseIntelModal.addEventListener('click', () => this.closeIntelDetailModal());
-        }
-        if (this.dom.intelDetailBackdrop) {
-            this.dom.intelDetailBackdrop.addEventListener('click', () => this.closeIntelDetailModal());
         }
     }
 
@@ -2608,18 +2563,32 @@ class CandlifyChart {
                 `).join('');
             }
         }
+
+        if (this.dom.intelCrossingInline) {
+            this.dom.intelCrossingInline.classList.add('hidden');
+            this.dom.intelCrossingInline.innerHTML = '';
+        }
+        if (this.dom.cardIntelWhaleNego) {
+            this.dom.cardIntelWhaleNego.classList.remove('expanded');
+        }
     }
 
-    openIntelDetailModal(type) {
-        if (!this.dom.intelDetailModal || !this.dom.intelDetailBackdrop) return;
+    toggleInlineCrossingDetail() {
+        const inlineEl = this.dom.intelCrossingInline;
+        const cardEl = this.dom.cardIntelWhaleNego;
+        if (!inlineEl || !cardEl) return;
+
+        const isHidden = inlineEl.classList.contains('hidden');
+        if (!isHidden) {
+            inlineEl.classList.add('hidden');
+            cardEl.classList.remove('expanded');
+            return;
+        }
 
         const payload = this._lastBroksumPayload || {};
         const summary = this._lastBroksumData || payload.summary || this.bandarData?.summary || {};
-        const symbol = payload.symbol || this.currentSymbol || '';
-        const isRange = Boolean(payload.from_date && payload.to_date && payload.from_date !== payload.to_date);
-        const dateLabel = isRange 
-            ? `${payload.from_date} s/d ${payload.to_date}${payload.trading_days ? ` (${payload.trading_days} Hari)` : ''}`
-            : (summary.latest_date || payload.to_date || 'Hari Ini');
+        const tradeSize = summary.trade_size || summary.market_intelligence?.trade_size || {};
+        const nego = summary.pasar_nego || summary.market_intelligence?.pasar_nego || {};
 
         const fmtLot = (vol) => {
             const v = Math.abs(vol || 0);
@@ -2627,258 +2596,84 @@ class CandlifyChart {
             if (v >= 1e3) return (v / 1e3).toFixed(1) + 'K';
             return v.toLocaleString('id-ID');
         };
-
         const fmtVal = (val) => {
             const absVal = Math.abs(val || 0);
+            if (absVal >= 1e12) return (absVal / 1e12).toFixed(2) + ' T';
             if (absVal >= 1e9) return (absVal / 1e9).toFixed(2) + ' B';
             if (absVal >= 1e6) return (absVal / 1e6).toFixed(1) + ' M';
             return (absVal / 1e3).toFixed(0) + ' K';
         };
 
-        let title = '';
-        let subtitle = '';
-        let html = '';
+        const whaleRatio = Number(tradeSize.whale_ratio) || 1.0;
+        const negoVal = Number(nego.value) || 0;
+        const negoLots = Number(nego.volume_lots) || Math.round((Number(nego.volume_shares) || 0) / 100);
+        const pctNego = Number(nego.pct_of_turnover) || 0;
+        const hasCrossing = Boolean(nego.has_crossing);
+        const crossingEvents = Array.isArray(nego.crossing_events) ? nego.crossing_events : [];
 
-        if (type === 'foreign') {
-            title = `🌐 Detail Foreign Flow • ${symbol}`;
-            subtitle = `Data Arus Transaksi Asing • ${dateLabel}`;
-
-            const foreign = summary.foreign_flow || summary.market_intelligence?.foreign_flow || {};
-            const emiten = summary.emiten_info || summary.market_intelligence?.emiten_info || {};
-            const notasi = summary.notasi_khusus || emiten.notasi_khusus || '';
-            const papan = emiten.papan_pencatatan || 'Reguler';
-
-            const netVal = isRange ? (foreign.range_net_val || 0) : (foreign.today_net_val || foreign.flow_1d_val || 0);
-            const netLots = isRange ? (foreign.range_net_lots || 0) : (foreign.today_net_lots || foreign.flow_1d_lots || 0);
-            const flow5d = foreign.flow_5d_val || 0;
-            const flow20d = foreign.flow_20d_val || 0;
-
-            const buyLots = isRange ? Math.round((foreign.range_buy_shares || 0) / 100) : (foreign.today_buy_lots || Math.round((foreign.today_buy_shares || 0) / 100));
-            const sellLots = isRange ? Math.round((foreign.range_sell_shares || 0) / 100) : (foreign.today_sell_lots || Math.round((foreign.today_sell_shares || 0) / 100));
-            const totLots = buyLots + sellLots;
-            const buyPct = totLots > 0 ? Math.round((buyLots / totLots) * 100) : 50;
-            const sellPct = 100 - buyPct;
-
-            const netCls = netVal > 0 ? 'up' : (netVal < 0 ? 'down' : '');
-            const sign = netVal > 0 ? '+' : (netVal < 0 ? '-' : '');
-            const flow5dCls = flow5d > 0 ? 'up' : (flow5d < 0 ? 'down' : '');
-            const sign5d = flow5d > 0 ? '+' : (flow5d < 0 ? '-' : '');
-            const flow20dCls = flow20d > 0 ? 'up' : (flow20d < 0 ? 'down' : '');
-            const sign20d = flow20d > 0 ? '+' : (flow20d < 0 ? '-' : '');
-
-            html = `
-                <!-- 1. Grid Metrik Utama Foreign Flow -->
-                <div class="intel-modal-section">
-                    <div class="intel-modal-sec-title">📊 Arus Kas Bersih (Net Flow)</div>
-                    <div class="intel-metric-grid">
-                        <div class="intel-metric-box">
-                            <span class="metric-label">${isRange ? 'Net Periode' : 'Net Hari Ini (1D)'}</span>
-                            <span class="metric-value ${netCls}">${sign}Rp ${fmtVal(netVal)}</span>
-                            <span class="metric-sub">${sign}${fmtLot(netLots)} Lot</span>
-                        </div>
-                        <div class="intel-metric-box">
-                            <span class="metric-label">Tren 5 Hari</span>
-                            <span class="metric-value ${flow5dCls}">${sign5d}Rp ${fmtVal(flow5d)}</span>
-                            <span class="metric-sub">Moving 5D</span>
-                        </div>
-                        <div class="intel-metric-box">
-                            <span class="metric-label">Tren 20 Hari</span>
-                            <span class="metric-value ${flow20dCls}">${sign20d}Rp ${fmtVal(flow20d)}</span>
-                            <span class="metric-sub">Moving 20D</span>
-                        </div>
+        const eventsHtml = crossingEvents.length > 0
+            ? `<div class="intel-event-list" style="margin-top:4px;">
+                ${crossingEvents.slice(0, 5).map(ev => `
+                    <div class="intel-event-item">
+                        <span class="intel-event-date">${escapeHtml(ev.date || '-')}</span>
+                        <span class="intel-event-val mono">Rp ${fmtVal(ev.value)}</span>
+                        <span class="mono" style="color:#94a3b8;font-size:10px;">${fmtLot(ev.lots)} Lot</span>
                     </div>
-                </div>
+                `).join('')}
+               </div>`
+            : `<div style="color:var(--text-muted);font-size:10.5px;">Tidak ada event crossing besar dalam periode ini.</div>`;
 
-                <!-- 2. Visual Bar Proporsi Beli vs Jual Asing -->
-                <div class="intel-modal-section">
-                    <div class="intel-modal-sec-title">⚖️ Proporsi Transaksi Asing</div>
-                    <div style="background: rgba(255, 255, 255, 0.03); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 8px; padding: 10px 12px;">
-                        <div style="display: flex; justify-content: space-between; font-size: 11px; margin-bottom: 6px;">
-                            <span style="color: #34d399; font-weight: 700;">Buy: ${fmtLot(buyLots)} Lot (${buyPct}%)</span>
-                            <span style="color: #f87171; font-weight: 700;">Sell: ${fmtLot(sellLots)} Lot (${sellPct}%)</span>
-                        </div>
-                        <div class="broksum-ratio-bar-container" style="height: 8px;">
-                            <div class="ratio-buy-bar" style="width: ${buyPct}%;"></div>
-                            <div class="ratio-sell-bar" style="width: ${sellPct}%;"></div>
-                        </div>
-                        <div style="display: flex; justify-content: space-between; font-size: 9.5px; color: var(--text-muted); margin-top: 5px;">
-                            <span>Total Akumulasi Asing</span>
-                            <span>Total Distribusi Asing</span>
-                        </div>
-                    </div>
-                </div>
+        inlineEl.innerHTML = `
+            <div style="display:flex;justify-content:space-between;font-size:10.5px;color:#cbd5e1;">
+                <span>Whale Ratio: <strong class="mono" style="color:${whaleRatio >= 1.5 ? '#c084fc' : '#38bdf8'};">${whaleRatio.toFixed(1)}x</strong></span>
+                <span>Nego Share: <strong class="mono" style="color:${hasCrossing ? '#fbbf24' : '#94a3b8'};">${pctNego.toFixed(1)}%</strong> (${fmtLot(negoLots)} Lot • Rp ${fmtVal(negoVal)})</span>
+            </div>
+            ${nego.crossing_reason ? `<div style="font-size:10.5px;color:#fbbf24;">⚠️ ${escapeHtml(nego.crossing_reason)}</div>` : ''}
+            ${eventsHtml}
+            <button type="button" id="btn-inline-nego-doc" class="intel-doc-link-btn" style="margin-top:2px;">
+                📖 Lihat Panduan Bandarmologi &amp; Crossing →
+            </button>
+        `;
 
-                <!-- 3. Emiten Status & Papan Bursa -->
-                <div class="intel-modal-section">
-                    <div class="intel-modal-sec-title">🏢 Papan Bursa &amp; Notasi BEI</div>
-                    <div class="intel-metric-grid cols-2">
-                        <div class="intel-metric-box">
-                            <span class="metric-label">Papan Pencatatan</span>
-                            <span class="metric-value" style="font-size: 12px;">${escapeHtml(papan)}</span>
-                            <span class="metric-sub">Segmen Bursa</span>
-                        </div>
-                        <div class="intel-metric-box">
-                            <span class="metric-label">Notasi Khusus</span>
-                            <span class="metric-value" style="font-size: 12px;">
-                                ${notasi ? `<span class="notasi-pill">[${escapeHtml(notasi)}]</span>` : '<span style="color: #34d399;">✓ Bersih</span>'}
-                            </span>
-                            <span class="metric-sub">${notasi ? 'Kepatuhan BEI' : 'Tanpa Notasi'}</span>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- 4. Link ke Kitab Panduan Lengkap -->
-                <div style="margin-top: 4px;">
-                    <button type="button" class="intel-doc-link-btn" id="btn-goto-foreign-doc">
-                        📖 Buka Panduan Lengkap Foreign Flow di Kitab →
-                    </button>
-                </div>
-            `;
-        } else if (type === 'trade_nego') {
-            title = `🐳 Detail Trade Size & Pasar Nego • ${symbol}`;
-            subtitle = `Data Transaksi Nego & Whale vs Ritel • ${dateLabel}`;
-
-            const tradeSize = summary.trade_size || summary.market_intelligence?.trade_size || {};
-            const nego = summary.pasar_nego || summary.market_intelligence?.pasar_nego || {};
-
-            const whaleRatio = Number(tradeSize.whale_ratio) || 1.0;
-            const todayLpt = tradeSize.today_lot_per_trade || tradeSize.range_lot_per_trade || 0;
-            const avg20dLpt = tradeSize.avg_lot_per_trade_20d || 0;
-
-            const negoVal = Number(nego.value) || 0;
-            const negoLots = Number(nego.volume_lots) || Math.round((Number(nego.volume_shares) || 0) / 100);
-            const pctNego = Number(nego.pct_of_turnover) || 0;
-            const hasCrossing = Boolean(nego.has_crossing);
-            const crossingEvents = Array.isArray(nego.crossing_events) ? nego.crossing_events : [];
-
-            let whaleBadgeText = 'Normal';
-            if (whaleRatio >= 1.5) {
-                whaleBadgeText = `🐳 Whale Dominant (${whaleRatio.toFixed(1)}x)`;
-            } else if (whaleRatio <= 0.75) {
-                whaleBadgeText = `🦐 Ritel Aktif (${whaleRatio.toFixed(1)}x)`;
-            }
-
-            // Visual Comparison Bar Scaling
-            const maxLpt = Math.max(todayLpt, avg20dLpt, 1);
-            const todayBarPct = Math.min(100, Math.max(12, Math.round((todayLpt / maxLpt) * 100)));
-            const avgBarPct = Math.min(100, Math.max(12, Math.round((avg20dLpt / maxLpt) * 100)));
-
-            html = `
-                <!-- 1. Whale vs Ritel Trade Size Grid -->
-                <div class="intel-modal-section">
-                    <div class="intel-modal-sec-title">🐳 Ukuran Order Transaksi (Lot / Trx)</div>
-                    <div class="intel-metric-grid">
-                        <div class="intel-metric-box">
-                            <span class="metric-label">${isRange ? 'Rerata Periode' : 'Hari Ini (1D)'}</span>
-                            <span class="metric-value">${todayLpt} <span style="font-size: 10px; font-weight: normal; color: #94a3b8;">Lot</span></span>
-                            <span class="metric-sub">${tradeSize.frequency ? `${tradeSize.frequency.toLocaleString('id-ID')} Trx` : 'Frekuensi'}</span>
-                        </div>
-                        <div class="intel-metric-box">
-                            <span class="metric-label">Rerata 20 Hari</span>
-                            <span class="metric-value">${avg20dLpt} <span style="font-size: 10px; font-weight: normal; color: #94a3b8;">Lot</span></span>
-                            <span class="metric-sub">Baseline 20D</span>
-                        </div>
-                        <div class="intel-metric-box">
-                            <span class="metric-label">Whale Ratio</span>
-                            <span class="metric-value" style="color: ${whaleRatio >= 1.5 ? '#c084fc' : (whaleRatio <= 0.75 ? '#94a3b8' : '#f8fafc')};">${whaleRatio.toFixed(1)}x</span>
-                            <span class="metric-sub">${whaleBadgeText}</span>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- 2. Visual Perbandingan Grafik Batang Horizontal -->
-                <div class="intel-modal-section">
-                    <div class="intel-modal-sec-title">📊 Perbandingan vs Rerata 20 Hari</div>
-                    <div style="background: rgba(255, 255, 255, 0.03); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 8px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px;">
-                        <div>
-                            <div style="display: flex; justify-content: space-between; font-size: 10px; color: #cbd5e1; margin-bottom: 3px;">
-                                <span>${isRange ? 'Periode Terpilih' : 'Hari Ini'}: <strong style="color: #fff;">${todayLpt} Lot/Trx</strong></span>
-                                <span style="color: ${whaleRatio >= 1.5 ? '#c084fc' : '#38bdf8'}; font-weight: 700;">${whaleRatio.toFixed(1)}x</span>
-                            </div>
-                            <div class="broksum-ratio-bar-container" style="height: 6px; background: rgba(255,255,255,0.06);">
-                                <div style="background: ${whaleRatio >= 1.5 ? '#c084fc' : '#38bdf8'}; width: ${todayBarPct}%; height: 100%; border-radius: 3px;"></div>
-                            </div>
-                        </div>
-                        <div>
-                            <div style="display: flex; justify-content: space-between; font-size: 10px; color: #94a3b8; margin-bottom: 3px;">
-                                <span>Baseline 20 Hari: <strong style="color: #cbd5e1;">${avg20dLpt} Lot/Trx</strong></span>
-                                <span>1.0x</span>
-                            </div>
-                            <div class="broksum-ratio-bar-container" style="height: 6px; background: rgba(255,255,255,0.06);">
-                                <div style="background: #64748b; width: ${avgBarPct}%; height: 100%; border-radius: 3px;"></div>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- 3. Pasar Nego (Non-Reguler) Status -->
-                <div class="intel-modal-section">
-                    <div class="intel-modal-sec-title">🏛️ Transaksi Pasar Negosiasi (Nego)</div>
-                    <div class="intel-metric-grid cols-2">
-                        <div class="intel-metric-box">
-                            <span class="metric-label">Nilai Transaksi Nego</span>
-                            <span class="metric-value" style="color: ${hasCrossing ? '#fbbf24' : '#f8fafc'};">${negoVal > 0 ? `Rp ${fmtVal(negoVal)}` : 'Rp 0'}</span>
-                            <span class="metric-sub">${fmtLot(negoLots)} Lot Non-Reguler</span>
-                        </div>
-                        <div class="intel-metric-box">
-                            <span class="metric-label">Porsi Terhadap Turnover</span>
-                            <span class="metric-value" style="color: ${pctNego >= 20 ? '#fbbf24' : '#f8fafc'};">${pctNego}%</span>
-                            <span class="metric-sub">${hasCrossing ? '⚠️ Crossing Terdeteksi' : '✓ Normal'}</span>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- 4. Riwayat Transaksi Nego Terbesar (Data Tabel Bersih) -->
-                ${crossingEvents.length > 0 ? `
-                <div class="intel-modal-section">
-                    <div class="intel-modal-sec-title">📋 Transaksi Nego Terbesar (≥ Rp 5 B / ≥ 1% Saham)</div>
-                    <div class="intel-event-list">
-                        ${crossingEvents.map(ev => `
-                            <div class="intel-event-item">
-                                <span class="intel-event-date">📅 ${escapeHtml(ev.date || '')}</span>
-                                <span class="intel-event-val">Rp ${fmtVal(ev.value)}</span>
-                                <span class="intel-event-lot">${fmtLot(ev.lots)} Lot</span>
-                            </div>
-                        `).join('')}
-                    </div>
-                </div>` : ''}
-
-                <!-- 5. Link ke Kitab Panduan Lengkap -->
-                <div style="margin-top: 4px;">
-                    <button type="button" class="intel-doc-link-btn" id="btn-goto-nego-doc">
-                        📖 Buka Panduan Mitigasi Crossing &amp; Standby Repo di Kitab →
-                    </button>
-                </div>
-            `;
-        }
-
-        if (this.dom.intelModalTitle) this.dom.intelModalTitle.textContent = title;
-        if (this.dom.intelModalSubtitle) this.dom.intelModalSubtitle.textContent = subtitle;
-        if (this.dom.intelModalBody) this.dom.intelModalBody.innerHTML = html;
-
-        // Pasang event listener tombol link dokumen
-        const btnForeignDoc = this.dom.intelModalBody.querySelector('#btn-goto-foreign-doc');
-        if (btnForeignDoc) {
-            btnForeignDoc.addEventListener('click', () => {
-                this.closeIntelDetailModal();
-                this.openDocModal('bandarmology_pre_breakout', 'Kitab Pre-Breakout & Bandarmology', 'Dokumentasi Resmi Candlify', '📖');
-            });
-        }
-        const btnNegoDoc = this.dom.intelModalBody.querySelector('#btn-goto-nego-doc');
-        if (btnNegoDoc) {
-            btnNegoDoc.addEventListener('click', () => {
-                this.closeIntelDetailModal();
-                this.openDocModal('03_sop_strategi_pre_breakout', 'SOP Strategi Pre-Breakout', 'Dokumentasi Resmi Candlify', '📖');
+        const docBtn = inlineEl.querySelector('#btn-inline-nego-doc');
+        if (docBtn) {
+            docBtn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                this.openDocModal('02_strategi_dan_kinerja_pre_breakout', 'Strategi & Kinerja Pre-Breakout', 'Dokumentasi Resmi Candlify', '📖');
             });
         }
 
-        this.dom.intelDetailBackdrop.classList.remove('hidden');
-        this.dom.intelDetailModal.classList.remove('hidden');
+        inlineEl.classList.remove('hidden');
+        cardEl.classList.add('expanded');
     }
 
-    closeIntelDetailModal() {
-        if (this.dom.intelDetailModal) this.dom.intelDetailModal.classList.add('hidden');
-        if (this.dom.intelDetailBackdrop) this.dom.intelDetailBackdrop.classList.add('hidden');
+    openChartCreatePlan() {
+        const sym = this.currentSymbol || '';
+        const list = (this.chart && typeof this.chart.getDataList === 'function') ? this.chart.getDataList() : [];
+        const lastBar = Array.isArray(list) && list.length > 0 ? list[list.length - 1] : null;
+        const stock = this.getStockInfo(sym);
+        const livePrice = Number(lastBar?.close || stock?.price || 0);
+        const hmb = Number(this.bandarData?.summary?.latest_hmb || 0);
+
+        let suggestedSl = '';
+        let suggestedTp1 = '';
+        if (livePrice > 0) {
+            if (hmb > 0 && hmb < livePrice && hmb >= livePrice * 0.90) {
+                suggestedSl = Math.round(hmb);
+            } else {
+                suggestedSl = Math.round(livePrice * 0.97);
+            }
+            const riskPerShare = Math.max(1, livePrice - suggestedSl);
+            suggestedTp1 = Math.round(livePrice + (riskPerShare * 2));
+        }
+
+        this.openPlanModal({
+            symbol: sym,
+            entry_price: livePrice > 0 ? livePrice : undefined,
+            sl_price: suggestedSl || undefined,
+            tp1_price: suggestedTp1 || undefined,
+            category: this.riskSettings?.default_category || 'Breakout'
+        });
     }
 
     openBroksumSheet() {
@@ -2984,69 +2779,73 @@ class CandlifyChart {
             });
         }
 
-        // Tab 3 Flow Canvas Hover / Crosshair Interactions
+        // Tab 3 Flow Canvas Hover / Crosshair Interactions (rAF throttled)
         if (this.dom.flowCanvas) {
+            this._flowHoverRaf = null;
             const handleFlowHover = (e) => {
                 if (!this.currentFlowData || !this.currentFlowData.dates || this.currentFlowData.dates.length < 2) return;
-                const rect = this.dom.flowCanvas.getBoundingClientRect();
                 const clientX = e.touches ? e.touches[0].clientX : e.clientX;
                 const clientY = e.touches ? e.touches[0].clientY : e.clientY;
-                const mouseX = clientX - rect.left;
-                const mouseY = clientY - rect.top;
+                if (this._flowHoverRaf) cancelAnimationFrame(this._flowHoverRaf);
+                this._flowHoverRaf = requestAnimationFrame(() => {
+                    const rect = this.dom.flowCanvas.getBoundingClientRect();
+                    const mouseX = clientX - rect.left;
+                    const mouseY = clientY - rect.top;
 
-                const padLeft = 48;
-                const padRight = 62;
-                const chartW = rect.width - padLeft - padRight;
-                if (chartW <= 0) return;
+                    const padLeft = 48;
+                    const padRight = 62;
+                    const chartW = rect.width - padLeft - padRight;
+                    if (chartW <= 0) return;
 
-                const dates = this.currentFlowData.dates;
-                const ratio = Math.max(0, Math.min(1, (mouseX - padLeft) / chartW));
-                const dateIdx = Math.round(ratio * (dates.length - 1));
+                    const dates = this.currentFlowData.dates;
+                    const ratio = Math.max(0, Math.min(1, (mouseX - padLeft) / chartW));
+                    const dateIdx = Math.round(ratio * (dates.length - 1));
 
-                this.hoverFlowDateIdx = dateIdx;
-                this.renderBrokerFlowCanvas();
+                    this.hoverFlowDateIdx = dateIdx;
+                    this.renderBrokerFlowCanvas();
 
-                // Update Tooltip
-                if (this.dom.flowTooltip) {
-                    const dateStr = dates[dateIdx];
-                    const series = this.currentFlowData.series || {};
-                    const colors = ['#34d399', '#60a5fa', '#f87171', '#fbbf24', '#a855f7', '#38bdf8', '#f472b6', '#fb923c', '#4ade80', '#e879f9'];
-                    const topBrokers = this.currentFlowData.top_brokers || [];
-                    const isVal = this.activeFlowMetric === 'val';
-                    const unit = isVal ? 'B' : 'K';
-                    const divisor = isVal ? 1e9 : 1000;
+                    // Update Tooltip
+                    if (this.dom.flowTooltip) {
+                        const dateStr = dates[dateIdx];
+                        const series = this.currentFlowData.series || {};
+                        const colors = ['#34d399', '#60a5fa', '#f87171', '#fbbf24', '#a855f7', '#38bdf8', '#f472b6', '#fb923c', '#4ade80', '#e879f9'];
+                        const topBrokers = this.currentFlowData.top_brokers || [];
+                        const isVal = this.activeFlowMetric === 'val';
+                        const unit = isVal ? 'B' : 'K';
+                        const divisor = isVal ? 1e9 : 1000;
 
-                    let rowsHtml = '';
-                    topBrokers.forEach((brk, idx) => {
-                        if (!this.activeFlowBrokers.has(brk)) return;
-                        const pts = series[brk] || [];
-                        const val = pts[dateIdx] !== undefined ? pts[dateIdx] : 0;
-                        const color = colors[idx % colors.length];
-                        const valFormatted = `${val >= 0 ? '+' : ''}${(val / divisor).toFixed(1)} ${unit}`;
-                        const valColor = val >= 0 ? '#34d399' : '#f87171';
-                        rowsHtml += `
-                            <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; line-height:1.4;">
-                                <span style="color:${color}; font-weight:700;">${brk}</span>
-                                <span style="color:${valColor}; font-weight:600; font-family:var(--font-mono, monospace);">${valFormatted}</span>
-                            </div>
+                        let rowsHtml = '';
+                        topBrokers.forEach((brk, idx) => {
+                            if (!this.activeFlowBrokers.has(brk)) return;
+                            const pts = series[brk] || [];
+                            const val = pts[dateIdx] !== undefined ? pts[dateIdx] : 0;
+                            const color = colors[idx % colors.length];
+                            const valFormatted = `${val >= 0 ? '+' : ''}${(val / divisor).toFixed(1)} ${unit}`;
+                            const valColor = val >= 0 ? '#34d399' : '#f87171';
+                            rowsHtml += `
+                                <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; line-height:1.4;">
+                                    <span style="color:${color}; font-weight:700;">${escapeHtml(brk)}</span>
+                                    <span style="color:${valColor}; font-weight:600; font-family:var(--font-mono, monospace);">${valFormatted}</span>
+                                </div>
+                            `;
+                        });
+
+                        this.dom.flowTooltip.innerHTML = `
+                            <div style="font-weight:700; color:#94a3b8; font-size:9.5px; border-bottom:1px solid rgba(255,255,255,0.1); padding-bottom:3px; margin-bottom:4px;">${escapeHtml(dateStr)}</div>
+                            ${rowsHtml || '<div style="color:#64748b;">Tidak ada broker aktif</div>'}
                         `;
-                    });
+                        this.dom.flowTooltip.classList.remove('hidden');
 
-                    this.dom.flowTooltip.innerHTML = `
-                        <div style="font-weight:700; color:#94a3b8; font-size:9.5px; border-bottom:1px solid rgba(255,255,255,0.1); padding-bottom:3px; margin-bottom:4px;">${dateStr}</div>
-                        ${rowsHtml || '<div style="color:#64748b;">Tidak ada broker aktif</div>'}
-                    `;
-                    this.dom.flowTooltip.classList.remove('hidden');
-
-                    const tooltipW = this.dom.flowTooltip.offsetWidth || 110;
-                    let tipX = mouseX + 12;
-                    if (tipX + tooltipW > rect.width) {
-                        tipX = mouseX - tooltipW - 12;
+                        const tooltipW = this.dom.flowTooltip.offsetWidth || 110;
+                        let tipX = mouseX + 12;
+                        if (tipX + tooltipW > rect.width) {
+                            tipX = mouseX - tooltipW - 12;
+                        }
+                        let tipY = Math.max(8, Math.min(rect.height - 60, mouseY - 20));
+                        this.dom.flowTooltip.style.left = `${tipX}px`;
+                        this.dom.flowTooltip.style.top = `${tipY}px`;
                     }
-                    let tipY = Math.max(8, Math.min(rect.height - 60, mouseY - 20));
-                    this.dom.flowTooltip.style.left = `${tipX}px`;
-                    this.dom.flowTooltip.style.top = `${tipY}px`;
-                }
+                });
             };
 
             const clearFlowHover = () => {
@@ -3272,13 +3071,16 @@ class CandlifyChart {
 
         const dpr = window.devicePixelRatio || 1;
         const rect = canvas.getBoundingClientRect();
-        canvas.width = (rect.width || 360) * dpr;
-        canvas.height = (rect.height || 200) * dpr;
-        ctx.resetTransform();
-        ctx.scale(dpr, dpr);
-
         const width = rect.width || 360;
         const height = rect.height || 200;
+        const targetW = Math.round(width * dpr);
+        const targetH = Math.round(height * dpr);
+        if (canvas.width !== targetW || canvas.height !== targetH) {
+            canvas.width = targetW;
+            canvas.height = targetH;
+        }
+        ctx.resetTransform();
+        ctx.scale(dpr, dpr);
         ctx.clearRect(0, 0, width, height);
 
         const dates = this.currentFlowData.dates || [];
@@ -3723,8 +3525,8 @@ class CandlifyChart {
         });
     }
 
-    toggleIndicator(name, paneId, buttonEl, paneOptions = {}) {
-        if (!this.chart) return;
+    toggleIndicator(name, paneId, buttonEl, paneOptions = {}, calcParams = null) {
+        if (!this.ensureChartInitialized()) return;
         const currentActive = this.indicatorState[name] || false;
         
         if (currentActive) {
@@ -3739,7 +3541,8 @@ class CandlifyChart {
             this.showToast(`Indikator ${name} dinonaktifkan`, 'info');
         } else {
             const opt = { id: paneId, ...paneOptions };
-            this.chart.createIndicator(name, false, opt);
+            const indicatorSpec = Array.isArray(calcParams) ? { name, calcParams } : name;
+            this.chart.createIndicator(indicatorSpec, false, opt);
             this.indicatorState[name] = true;
             buttonEl.textContent = 'AKTIF';
             buttonEl.classList.add('active');
@@ -3800,12 +3603,6 @@ class CandlifyChart {
         }
         if (this.dom.filterModalBackdrop) {
             this.dom.filterModalBackdrop.addEventListener('click', (e) => {
-                e.stopPropagation();
-                this.closeFilterModal();
-            });
-        }
-        if (this.dom.btnApplyFilters) {
-            this.dom.btnApplyFilters.addEventListener('click', (e) => {
                 e.stopPropagation();
                 this.closeFilterModal();
             });
@@ -3901,11 +3698,6 @@ class CandlifyChart {
                     this.closeWatchlistModal();
                     return;
                 }
-                if (this.dom.riskModal && !this.dom.riskModal.classList.contains('hidden')) {
-                    e.preventDefault();
-                    this.closeRiskModal();
-                    return;
-                }
                 if (this.dom.planModal && !this.dom.planModal.classList.contains('hidden')) {
                     e.preventDefault();
                     this.closePlanModal();
@@ -3926,19 +3718,9 @@ class CandlifyChart {
                     this.closeUploadModal();
                     return;
                 }
-                if (this.dom.suspendModal && !this.dom.suspendModal.classList.contains('hidden')) {
-                    e.preventDefault();
-                    this.closeSuspendModal();
-                    return;
-                }
                 if (this.dom.logsModal && !this.dom.logsModal.classList.contains('hidden')) {
                     e.preventDefault();
                     this.closeLogsModal();
-                    return;
-                }
-                if (this.dom.intelDetailModal && !this.dom.intelDetailModal.classList.contains('hidden')) {
-                    e.preventDefault();
-                    this.closeIntelDetailModal();
                     return;
                 }
             }
@@ -3964,18 +3746,23 @@ class CandlifyChart {
     }
 
     setupWatchlistEvents() {
+        // 0. Segmented Portfolio Sub-Tab Switcher (Watchlist | Plan)
+        if (this.dom.portfolioSubtabBtns) {
+            this.dom.portfolioSubtabBtns.forEach(btn => {
+                btn.addEventListener('click', () => {
+                    const sub = btn.dataset.portfolioSubtab;
+                    if (sub === 'watchlist' || sub === 'journal') {
+                        this.switchView(sub);
+                    }
+                });
+            });
+        }
+
         // 1. Star Button in Chart View Header: Opens Watchlist Modal
         if (this.dom.btnStarWatchlist) {
             this.dom.btnStarWatchlist.addEventListener('click', (e) => {
                 e.stopPropagation();
                 this.toggleStarWatchlist();
-            });
-        }
-
-        // 2. Risk Settings Button in Watchlist View
-        if (this.dom.btnRiskSettings) {
-            this.dom.btnRiskSettings.addEventListener('click', () => {
-                this.openRiskModal();
             });
         }
 
@@ -4034,33 +3821,6 @@ class CandlifyChart {
                     e.preventDefault();
                     this.handleAddNewCategory();
                 }
-            });
-        }
-
-        // 5. Risk Settings Modal Dialog Controls
-        if (this.dom.closeRiskModal) {
-            this.dom.closeRiskModal.addEventListener('click', () => this.closeRiskModal());
-        }
-        if (this.dom.btnCancelRisk) {
-            this.dom.btnCancelRisk.addEventListener('click', () => this.closeRiskModal());
-        }
-        if (this.dom.riskModalBackdrop) {
-            this.dom.riskModalBackdrop.addEventListener('click', () => this.closeRiskModal());
-        }
-        if (this.dom.btnSubmitRisk) {
-            this.dom.btnSubmitRisk.addEventListener('click', () => this.submitRiskSettings());
-        }
-
-        // Live calculation on Risk Input / Slider change
-        if (this.dom.riskSliderPct) {
-            this.dom.riskSliderPct.addEventListener('input', (e) => {
-                if (this.dom.riskPctBadge) this.dom.riskPctBadge.textContent = `${parseFloat(e.target.value).toFixed(2)}%`;
-                this.updateRiskCalculations();
-            });
-        }
-        if (this.dom.riskInputCapital) {
-            this.dom.riskInputCapital.addEventListener('input', () => {
-                this.updateRiskCalculations();
             });
         }
 
@@ -4163,21 +3923,7 @@ class CandlifyChart {
     }
 
     setupSettingsEvents() {
-        // 1. Data Source Radio Selection
-        const cardNeon = document.getElementById('source-card-neon');
-        const cardYahoo = document.getElementById('source-card-yahoo');
-        if (cardNeon && this.dom.radioSourceNeon) {
-            cardNeon.addEventListener('click', () => {
-                this.dom.radioSourceNeon.checked = true;
-            });
-        }
-        if (cardYahoo && this.dom.radioSourceYahoo) {
-            cardYahoo.addEventListener('click', () => {
-                this.dom.radioSourceYahoo.checked = true;
-            });
-        }
-
-        // 2. Risk slider and capital live calculations in Settings View
+        // 1. Risk slider and capital live calculations in Settings View
         if (this.dom.settingSliderPct) {
             this.dom.settingSliderPct.addEventListener('input', (e) => {
                 if (this.dom.settingPctBadge) this.dom.settingPctBadge.textContent = `${parseFloat(e.target.value).toFixed(2)}%`;
@@ -4190,14 +3936,14 @@ class CandlifyChart {
             });
         }
 
-        // 3. Save All Settings button
+        // 2. Save All Settings button
         if (this.dom.btnSaveAllSettings) {
             this.dom.btnSaveAllSettings.addEventListener('click', () => {
                 this.saveAllSettings();
             });
         }
 
-        // 4. Kitab Pre-Breakout & Dynamic Docs Markdown Reader Modal
+        // 3. Dynamic Docs Markdown Reader Modal
         const btnCloseDoc = document.getElementById('btn-close-doc-modal');
         const docModal = document.getElementById('doc-reader-modal');
         const initialBtnOpenDoc = document.getElementById('btn-open-doc-modal');
@@ -4219,61 +3965,24 @@ class CandlifyChart {
                 }
             });
         }
-
-        // Fetch dan render daftar panduan dinamis dari folder docs/
-        this.fetchAndRenderSettingsDocs();
-
-        // 5. Database Overview Navigation Links
-        if (this.dom.btnDbGoScreener) {
-            this.dom.btnDbGoScreener.addEventListener('click', () => this.switchView('screener'));
-        }
-        if (this.dom.btnDbGoWatchlist) {
-            this.dom.btnDbGoWatchlist.addEventListener('click', () => this.switchView('watchlist'));
-        }
-        if (this.dom.btnDbGoSettingsRisk) {
-            this.dom.btnDbGoSettingsRisk.addEventListener('click', () => this.switchView('settings'));
-        }
-        if (this.dom.btnDbGoSettingsFeed) {
-            this.dom.btnDbGoSettingsFeed.addEventListener('click', () => this.switchView('settings'));
-        }
     }
 
     setupDatabaseEvents() {
-        // 1. Live Clock WIB
-        setInterval(() => {
-            const now = new Date();
-            if (this.dom.liveClock) {
-                this.dom.liveClock.innerText = now.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-            }
-        }, 1000);
-
-        // 2. Open Modal Actions
+        // 1. Open Modal Actions (Bot Issues & Upload Master inside Settings > System Health)
         if (this.dom.btnActionUpload) {
             this.dom.btnActionUpload.addEventListener('click', () => this.openUploadModal());
-        }
-        if (this.dom.btnActionSuspend) {
-            this.dom.btnActionSuspend.addEventListener('click', () => this.openSuspendModal());
         }
         if (this.dom.btnActionLogs) {
             this.dom.btnActionLogs.addEventListener('click', () => this.openLogsModal());
         }
 
-        // 3. Close Modal Handlers (Buttons & Backdrop)
+        // 2. Close Modal Handlers (Buttons & Backdrop)
         if (this.dom.closeUploadModal) {
             this.dom.closeUploadModal.addEventListener('click', () => this.closeUploadModal());
         }
         if (this.dom.uploadModal) {
             this.dom.uploadModal.addEventListener('click', (e) => {
                 if (e.target === this.dom.uploadModal) this.closeUploadModal();
-            });
-        }
-
-        if (this.dom.closeSuspendModal) {
-            this.dom.closeSuspendModal.addEventListener('click', () => this.closeSuspendModal());
-        }
-        if (this.dom.suspendModal) {
-            this.dom.suspendModal.addEventListener('click', (e) => {
-                if (e.target === this.dom.suspendModal) this.closeSuspendModal();
             });
         }
 
@@ -4430,14 +4139,6 @@ class CandlifyChart {
         if (this.dom.uploadModal) this.dom.uploadModal.classList.add('hidden');
     }
 
-    openSuspendModal() {
-        if (this.dom.suspendModal) this.dom.suspendModal.classList.remove('hidden');
-    }
-
-    closeSuspendModal() {
-        if (this.dom.suspendModal) this.dom.suspendModal.classList.add('hidden');
-    }
-
     openLogsModal() {
         if (this.dom.logsModal) this.dom.logsModal.classList.remove('hidden');
     }
@@ -4481,11 +4182,7 @@ class CandlifyChart {
             'pre_breakout': '🎯 Pre-Breakout Base',
             'foreign_inflow': '🌐 Foreign Inflow',
             'whale_footprint': '🐳 Whale Footprint',
-            'swing': '🚀 Swing Setup',
-            'breakout': '💥 Breakout R1',
-            'vol_bb': '💎 Akumulasi BB',
-            'oversold': '⚡ Oversold RSI',
-            'bigcap': '🏆 Big Cap Flow'
+            'breakout_20d': '💥 Breakout 20D'
         };
         const pName = presetNames[preset] || preset;
         const isFiltered = preset !== 'all';
@@ -4568,6 +4265,10 @@ class CandlifyChart {
         if (stocksData) {
             this.screenerStocks = stocksData;
             this.filterAndRenderScreener();
+            if (Array.isArray(this.tradingPlans) && this.tradingPlans.length > 0) {
+                this.updateJournalStatsUI();
+                this.renderTradingPlans();
+            }
         }
     }
 
@@ -4683,24 +4384,24 @@ class CandlifyChart {
                 ? `<span class="stock-badge-surge">⚡ ${s.volume_surge}x Vol</span>` 
                 : '';
             const pbTooltip = s.is_pre_breakout
-                ? `Dom: ${Number(s.dominance || 0).toFixed(1)}% | AAR: ${Number(s.aar || 0).toFixed(1)}% | CLV: ${Number(s.clv_3d || 0).toFixed(2)} | U/D Vol: ${Number(s.up_down_vol_ratio || 0).toFixed(2)}x`
+                ? `Dom: ${Number(s.dominance || 0).toFixed(1)}% | AAR: ${Number(s.aar || 1).toFixed(2)}x | CLV: ${Number(s.clv_3d || 0).toFixed(2)} | U/D Vol: ${Number(s.up_down_vol_ratio || 0).toFixed(2)}x`
                 : '';
             const preBreakoutBadge = s.is_pre_breakout 
                 ? `<span class="stock-badge-prebreakout" title="${escapeHtml(pbTooltip)}">🎯 Base ${escapeHtml(s.range_7)}%${s.is_pocket_pivot ? ' ⚡Pivot' : ''}</span>` 
                 : '';
+            const devPct = Number(s.signal_deviation_pct || 0);
+            const lateBadge = (s.is_pre_breakout && devPct > 5)
+                ? `<span class="late-badge" title="Harga sudah naik +${devPct.toFixed(1)}% di atas sinyal Base">Late +${devPct.toFixed(1)}%</span>`
+                : '';
             const boardName = s.board || s.papan_pencatatan || '';
             const isFca = (boardName.includes('Pemantauan') || s.is_fca);
             
-            // Papan bursa disingkat (UTM, PGM, AKS, EKB) agar hemat ruang; FCA diwakili notasi resmi [X]
+            // Hanya tampilkan papan minor AKS/EKB (UTM/PGM disembunyikan biar padat); FCA diwakili [X]
             let boardBadge = '';
             if (boardName.includes('Akselerasi')) {
                 boardBadge = `<span class="stock-badge-board badge-akselerasi" title="Papan Akselerasi">AKS</span>`;
-            } else if (boardName.includes('Pengembangan')) {
-                boardBadge = `<span class="stock-badge-board badge-pengembangan" title="Papan Pengembangan">PGM</span>`;
             } else if (boardName.includes('Ekonomi Baru')) {
                 boardBadge = `<span class="stock-badge-board badge-utama" title="Papan Ekonomi Baru">EKB</span>`;
-            } else if (boardName.includes('Utama')) {
-                boardBadge = `<span class="stock-badge-board badge-utama" title="Papan Utama">UTM</span>`;
             }
 
             // Notasi Khusus Resmi BEI (X, E, M, dll.)
@@ -4733,10 +4434,11 @@ class CandlifyChart {
                             <span class="stock-change ${changeClass}">${changeSign}${(s.change_pct ?? 0).toFixed(2)}%</span>
                             ${surgeBadge}
                             ${preBreakoutBadge}
+                            ${lateBadge}
                             ${boardBadge}
                             ${notasiBadge}
                         </div>
-                        <span class="stock-name" title="${s.name || s.symbol}">${s.name || s.symbol}</span>
+                        <span class="stock-name" title="${escapeHtml(s.name || s.symbol)}">${escapeHtml(s.name || s.symbol)}</span>
                     </div>
                 </div>
                 <div class="stock-card-right">
@@ -4896,9 +4598,9 @@ class CandlifyChart {
         this.previousView = view;
 
         let label = 'Screener';
-        if (view === 'watchlist') label = 'Watchlist';
-        else if (view === 'journal') label = 'Journal';
-        else if (view === 'database') label = 'Database';
+        if (view === 'watchlist' || view === 'journal') label = 'Portfolio';
+        else if (view === 'market') label = 'Market';
+        else if (view === 'settings') label = 'Settings';
 
         if (this.dom.backScreenerLabel) {
             this.dom.backScreenerLabel.textContent = label;
@@ -4915,16 +4617,15 @@ class CandlifyChart {
             { el: this.dom.filterModal, close: () => this.closeFilterModal() },
             { el: this.dom.watchlistModal, close: () => this.closeWatchlistModal() },
             { el: this.dom.categoryMgmtModal, close: () => this.closeCategoryMgmtModal() },
-            { el: this.dom.riskModal, close: () => this.closeRiskModal() },
             { el: this.dom.planModal, close: () => this.closePlanModal() },
             { el: this.dom.trailingModal, close: () => this.closeTrailingModal() },
             { el: this.dom.exitModal, close: () => this.closeExitModal() },
-            { el: this.dom.uploadModal, close: () => this.closeUploadModal ? this.closeUploadModal() : this.dom.uploadModal.classList.add('hidden') },
-            { el: this.dom.suspendModal, close: () => this.closeSuspendModal ? this.closeSuspendModal() : this.dom.suspendModal.classList.add('hidden') },
-            { el: this.dom.logsModal, close: () => this.closeLogsModal ? this.closeLogsModal() : this.dom.logsModal.classList.add('hidden') },
-            { el: this.dom.intelDetailModal, close: () => this.closeIntelDetailModal() },
-            { el: this.dom.indicatorSheet, close: () => this.closeSheet ? this.closeSheet('indicator') : this.dom.indicatorSheet.classList.add('hidden') },
-            { el: this.dom.drawSheet, close: () => this.closeSheet ? this.closeSheet('draw') : this.dom.drawSheet.classList.add('hidden') }
+            { el: this.dom.uploadModal, close: () => this.closeUploadModal() },
+            { el: this.dom.logsModal, close: () => this.closeLogsModal() },
+            { el: this.dom.broksumSheet, close: () => this.closeSheets() },
+            { el: this.dom.indicatorSheet, close: () => this.closeSheets() },
+            { el: this.dom.drawSheet, close: () => this.closeSheets() },
+            { el: this.dom.docReaderModal, close: () => this.closeDocModal ? this.closeDocModal() : this.dom.docReaderModal.classList.add('hidden') }
         ];
 
         for (const item of modalsToClose) {
@@ -4949,9 +4650,14 @@ class CandlifyChart {
             if (this.currentView !== 'screener') {
                 this.switchView('screener', false);
             }
-        } else if (hash === 'DATABASE' || hash === 'HOME') {
-            if (this.currentView !== 'database') {
-                this.switchView('database', false);
+        } else if (hash === 'MARKET' || hash === 'DATABASE' || hash === 'HOME') {
+            if (this.currentView !== 'market') {
+                this.switchView('market', false);
+            }
+        } else if (hash === 'PORTFOLIO') {
+            const sub = this.activePortfolioSubtab || 'watchlist';
+            if (this.currentView !== sub) {
+                this.switchView(sub, false);
             }
         } else if (hash === 'WATCHLIST') {
             if (this.currentView !== 'watchlist') {
@@ -4967,8 +4673,8 @@ class CandlifyChart {
             }
         } else if (hash.length >= 4) {
             if (this.currentView !== 'chart' || this.currentSymbol !== hash) {
-                this.switchView('chart', false, hash);
-                this.setSymbol(hash, false);
+                this.switchView('chart', false);
+                this.setSymbol(hash, true);
             }
         } else {
             if (this.currentView !== 'screener') {
@@ -4978,10 +4684,15 @@ class CandlifyChart {
     }
 
     switchView(viewName, updateHistory = true, targetSymbol = null) {
-        if (viewName === 'home') viewName = 'database';
+        if (viewName === 'home' || viewName === 'database') viewName = 'market';
+        if (viewName === 'portfolio') viewName = this.activePortfolioSubtab || 'watchlist';
 
         if (targetSymbol) {
             this.currentSymbol = targetSymbol.replace('IDX:', '').replace('.JK', '').toUpperCase().trim();
+        }
+
+        if (viewName === 'watchlist' || viewName === 'journal') {
+            this.activePortfolioSubtab = viewName;
         }
 
         // Rekam previousView jika berpindah ke chart
@@ -5000,8 +4711,7 @@ class CandlifyChart {
         this.currentView = viewName;
 
         // Hide all views first
-        if (this.dom.databaseView) this.dom.databaseView.classList.add('hidden');
-        if (this.dom.homeView) this.dom.homeView.classList.add('hidden');
+        if (this.dom.marketView) this.dom.marketView.classList.add('hidden');
         if (this.dom.screenerView) this.dom.screenerView.classList.add('hidden');
         if (this.dom.watchlistView) this.dom.watchlistView.classList.add('hidden');
         if (this.dom.journalView) this.dom.journalView.classList.add('hidden');
@@ -5010,48 +4720,61 @@ class CandlifyChart {
 
         let targetHash = '#screener';
 
-        if (viewName === 'database') {
-            const dbView = this.dom.databaseView || this.dom.homeView;
-            if (dbView) {
-                dbView.classList.remove('hidden');
-                dbView.classList.remove('view-enter');
-                void dbView.offsetWidth;
-                dbView.classList.add('view-enter');
+        if (viewName === 'market') {
+            if (this.dom.marketView) {
+                this.dom.marketView.classList.remove('hidden');
+                this.dom.marketView.classList.remove('view-enter');
+                void this.dom.marketView.offsetWidth;
+                this.dom.marketView.classList.add('view-enter');
             }
             if (this.dom.floatingBottomNav) this.dom.floatingBottomNav.classList.remove('nav-hidden');
-            this.updateDatabaseOverview();
             this.saveOverlaysForSymbol(this.currentSymbol);
-            targetHash = '#database';
+            this._loadedFlags.market = true;
+            this.loadDailyInsightForDate(this.selectedInsightDate || null);
+            targetHash = '#market';
         } else if (viewName === 'screener') {
             if (this.dom.screenerView) {
                 this.dom.screenerView.classList.remove('hidden');
                 this.dom.screenerView.classList.remove('view-enter');
-                void this.dom.screenerView.offsetWidth; // trigger reflow
+                void this.dom.screenerView.offsetWidth;
                 this.dom.screenerView.classList.add('view-enter');
             }
             if (this.dom.floatingBottomNav) this.dom.floatingBottomNav.classList.remove('nav-hidden');
             this.saveOverlaysForSymbol(this.currentSymbol);
+            if (!this._loadedFlags.screener) {
+                this._loadedFlags.screener = true;
+                this.fetchScreenerData(this.currentPreset, this.currentSort);
+            }
             targetHash = '#screener';
         } else if (viewName === 'watchlist') {
             if (this.dom.watchlistView) {
                 this.dom.watchlistView.classList.remove('hidden');
                 this.dom.watchlistView.classList.remove('view-enter');
-                void this.dom.watchlistView.offsetWidth; // trigger reflow
+                void this.dom.watchlistView.offsetWidth;
                 this.dom.watchlistView.classList.add('view-enter');
             }
             if (this.dom.floatingBottomNav) this.dom.floatingBottomNav.classList.remove('nav-hidden');
             this.saveOverlaysForSymbol(this.currentSymbol);
+            if (!this._loadedFlags.watchlist) {
+                this._loadedFlags.watchlist = true;
+                this.fetchWatchlistCategories();
+            }
             this.fetchWatchlist(this.activeWatchlistCategory);
             targetHash = '#watchlist';
         } else if (viewName === 'journal') {
             if (this.dom.journalView) {
                 this.dom.journalView.classList.remove('hidden');
                 this.dom.journalView.classList.remove('view-enter');
-                void this.dom.journalView.offsetWidth; // trigger reflow
+                void this.dom.journalView.offsetWidth;
                 this.dom.journalView.classList.add('view-enter');
             }
             if (this.dom.floatingBottomNav) this.dom.floatingBottomNav.classList.remove('nav-hidden');
             this.saveOverlaysForSymbol(this.currentSymbol);
+            if (!this._loadedFlags.watchlist) {
+                this._loadedFlags.watchlist = true;
+                this.fetchWatchlistCategories();
+            }
+            this._loadedFlags.plans = true;
             this.fetchTradingPlans(this.activePlanFilter);
             targetHash = '#journal';
         } else if (viewName === 'settings') {
@@ -5063,21 +4786,30 @@ class CandlifyChart {
             }
             if (this.dom.floatingBottomNav) this.dom.floatingBottomNav.classList.remove('nav-hidden');
             this.populateSettingsFields();
+            if (!this._loadedFlags.health) {
+                this._loadedFlags.health = true;
+                this.updateDatabaseOverview();
+            }
+            if (!this._loadedFlags.docs) {
+                this._loadedFlags.docs = true;
+                this.fetchAndRenderSettingsDocs();
+            }
             this.saveOverlaysForSymbol(this.currentSymbol);
             targetHash = '#settings';
         } else if (viewName === 'chart') {
             if (this.dom.chartView) {
                 this.dom.chartView.classList.remove('hidden');
                 this.dom.chartView.classList.remove('view-enter');
-                void this.dom.chartView.offsetWidth; // trigger reflow
+                void this.dom.chartView.offsetWidth;
                 this.dom.chartView.classList.add('view-enter');
             }
-            // Hide floating bottom nav on chart view to give full screen for chart
             if (this.dom.floatingBottomNav) this.dom.floatingBottomNav.classList.add('nav-hidden');
+            this.ensureChartInitialized();
             this.checkWatchlistStatus(this.currentSymbol);
             targetHash = '#' + (this.currentSymbol || 'BBRI');
 
-            if (this._needChartRefresh) {
+            const expectedKey = `${this.currentSymbol}_${this.currentInterval}`;
+            if (this._needChartRefresh || this._lastChartLoadedKey !== expectedKey) {
                 this._needChartRefresh = false;
                 this.loadData(this.currentSymbol, this.currentInterval);
             }
@@ -5088,11 +4820,12 @@ class CandlifyChart {
             }, 60);
         }
 
-        // Sinkronisasi status aktif di Floating Bottom Nav buttons
+        // Sinkronisasi status aktif di Floating Bottom Nav buttons (4 Tabs)
         if (this.dom.navBtns) {
             this.dom.navBtns.forEach(btn => {
                 const target = btn.dataset.view;
-                if (target === viewName || (viewName === 'database' && target === 'home')) {
+                const isPortfolioActive = (target === 'portfolio' && (viewName === 'watchlist' || viewName === 'journal'));
+                if (target === viewName || isPortfolioActive) {
                     btn.classList.add('active');
                 } else {
                     btn.classList.remove('active');
@@ -5337,12 +5070,8 @@ class CandlifyChart {
             let boardBadge = '';
             if (bName.includes('Akselerasi')) {
                 boardBadge = `<span class="stock-badge-board badge-akselerasi" title="Papan Akselerasi">AKS</span>`;
-            } else if (bName.includes('Pengembangan')) {
-                boardBadge = `<span class="stock-badge-board badge-pengembangan" title="Papan Pengembangan">PGM</span>`;
             } else if (bName.includes('Ekonomi Baru')) {
                 boardBadge = `<span class="stock-badge-board badge-utama" title="Papan Ekonomi Baru">EKB</span>`;
-            } else if (bName.includes('Utama')) {
-                boardBadge = `<span class="stock-badge-board badge-utama" title="Papan Utama">UTM</span>`;
             }
 
             let notasiText = (item.notasi_khusus || '').trim();
@@ -5696,18 +5425,6 @@ class CandlifyChart {
                 this.dom.btnWlCatAll.classList.remove('active');
             }
         }
-
-        // Pasang event listener ke setiap chip
-        this.dom.watchlistCategories.querySelectorAll('.watchlist-cat-chip').forEach(btn => {
-            btn.addEventListener('click', (e) => {
-                const cat = e.currentTarget.dataset.category;
-                this.dom.watchlistCategories.querySelectorAll('.watchlist-cat-chip').forEach(b => b.classList.remove('active'));
-                if (this.dom.btnWlCatAll) this.dom.btnWlCatAll.classList.remove('active');
-                e.currentTarget.classList.add('active');
-                this.activeWatchlistCategory = cat;
-                this.fetchWatchlist(cat);
-            });
-        });
     }
 
     populateCategoryDropdowns() {
@@ -5941,24 +5658,6 @@ class CandlifyChart {
     }
 
     async updateDatabaseOverview() {
-        const capital = this.riskSettings?.total_capital || 100000000;
-        const riskPct = this.riskSettings?.risk_pct || 1.0;
-        const nominal = this.riskSettings?.risk_nominal || Math.round(capital * (riskPct / 100.0));
-        const source = this.riskSettings?.daily_source || 'neon_db';
-
-        if (this.dom.dbStatWlCount) {
-            this.dom.dbStatWlCount.textContent = `${(this.watchlistItems || []).length} Saham`;
-        }
-        if (this.dom.dbStatRiskNominal) {
-            this.dom.dbStatRiskNominal.textContent = `Rp ${Number(nominal).toLocaleString('id-ID')} (${riskPct.toFixed(1)}%)`;
-        }
-        if (this.dom.dbStatCapitalSub) {
-            this.dom.dbStatCapitalSub.textContent = `Modal: Rp ${Number(capital).toLocaleString('id-ID')}`;
-        }
-        if (this.dom.dbStatFeedSource) {
-            this.dom.dbStatFeedSource.textContent = source === 'yahoo' ? 'Yahoo Finance (Direct Live)' : 'Neon DB (Glory Engine)';
-        }
-
         try {
             const res = await fetch('/api/database/health');
             const json = await res.json();
@@ -5994,17 +5693,6 @@ class CandlifyChart {
                     this.dom.dbStatDateRange.textContent = `${stats.min_date || '-'} s.d. ${stats.max_date || '-'}`;
                 }
 
-                // Badges for Actions
-                const gaps = d.gaps || [];
-                if (this.dom.badgeSuspendCount) {
-                    if (gaps.length > 0) {
-                        this.dom.badgeSuspendCount.textContent = gaps.length;
-                        this.dom.badgeSuspendCount.style.display = 'flex';
-                    } else {
-                        this.dom.badgeSuspendCount.style.display = 'none';
-                    }
-                }
-
                 const errors = d.errors || [];
                 if (this.dom.badgeLogsCount) {
                     if (errors.length > 0) {
@@ -6012,23 +5700,6 @@ class CandlifyChart {
                         this.dom.badgeLogsCount.style.display = 'flex';
                     } else {
                         this.dom.badgeLogsCount.style.display = 'none';
-                    }
-                }
-
-                // Modal: Suspend List
-                if (this.dom.suspendModalContent) {
-                    if (gaps.length === 0) {
-                        this.dom.suspendModalContent.innerHTML = `<div style="text-align: center; color: var(--accent-emerald); padding: 1.5rem 0; font-size: 0.85rem;">Normal 🟢 (0 saham suspensi / gap anomali tercatat)</div>`;
-                    } else {
-                        this.dom.suspendModalContent.innerHTML = gaps.map(g => `
-                            <div class="gap-item">
-                                <div class="gap-meta">
-                                    <span class="gap-ticker">${g.ticker}</span>
-                                    <span class="gap-date">Tanggal: ${g.date} • ${g.attempts}x dicoba (${g.last_attempt || '-'})</span>
-                                </div>
-                                <span class="gap-badge">${g.reason || 'Data Kosong'}</span>
-                            </div>
-                        `).join('');
                     }
                 }
 
@@ -6041,8 +5712,8 @@ class CandlifyChart {
                             const color = (e.level === 'CRITICAL' || e.level === 'ERROR') ? 'var(--accent-rose)' : 'var(--accent-yellow)';
                             return `
                                 <div class="error-item" style="margin-bottom: 10px; padding: 10px; background: rgba(0,0,0,0.3); border-left: 3px solid ${color}; border-radius: 6px;">
-                                    <div style="font-size: 0.72rem; color: var(--text-muted); margin-bottom: 4px;">[${e.bot_name || 'bot'}] ${e.time || '-'}</div>
-                                    <div style="font-size: 0.82rem; color: var(--text-main);">${e.message}</div>
+                                    <div style="font-size: 0.72rem; color: var(--text-muted); margin-bottom: 4px;">[${escapeHtml(e.bot_name || 'bot')}] ${escapeHtml(e.time || '-')}</div>
+                                    <div style="font-size: 0.82rem; color: var(--text-main);">${escapeHtml(e.message || '')}</div>
                                 </div>
                             `;
                         }).join('');
@@ -6063,12 +5734,8 @@ class CandlifyChart {
                 }
                 this.renderSyncCalendar(histArr, activeMonth);
 
-                // Update label tanggal tanpa auto-fetch (lazy-load saat user buka ▼ atau klik tanggal)
                 if (this.dom.dailyInsightDateLabel && this.selectedInsightDate) {
                     this.dom.dailyInsightDateLabel.textContent = this.formatShortDateIndo(this.selectedInsightDate);
-                }
-                if (this.isDailyInsightOpen) {
-                    this.loadDailyInsightForDate(this.selectedInsightDate || null);
                 }
             } else {
                 throw new Error(json.detail || json.error || `HTTP ${res.status}`);
@@ -6253,7 +5920,15 @@ class CandlifyChart {
             let idxDotHtml = '';
             let clickAttrs = '';
             if (hist) {
-                if (hist.broksum_synced >= hist.target_harvester && hist.broksum_synced > 0) {
+                const rawTarget = Number(hist.target_harvester || 0);
+                const emptyGaps = Number(hist.confirmed_empty_gaps || 0);
+                // Emiten illiquid valid (empty_broksum <= 10% dari target aktif) tidak membuat kotak merah palsu,
+                // sementara outage/bolong massal (>10%) tetap tampil merah.
+                const effectiveTarget = (rawTarget > 0 && emptyGaps > 0 && emptyGaps <= Math.ceil(rawTarget * 0.10))
+                    ? Math.max(0, rawTarget - emptyGaps)
+                    : rawTarget;
+
+                if (hist.broksum_synced >= effectiveTarget && hist.broksum_synced > 0) {
                     boxClass = 'cal-box-green cal-clickable';
                 } else if (hist.ohlcv_scraped > 0) {
                     boxClass = 'cal-box-red cal-clickable';
@@ -6291,7 +5966,7 @@ class CandlifyChart {
     // DAILY MARKET INSIGHT (FOREIGN FLOW + MULTI-BROKER RADAR)
     // =========================================================================
     setupDailyInsightEvents() {
-        this.isDailyInsightOpen = false;
+        this.isDailyInsightOpen = true;
         this.activeInsightTab = this.activeInsightTab || 'foreign';
         this.brokerRadarDays = this.brokerRadarDays || 1;
         this.brokerRadarAvailable = this.brokerRadarAvailable || ['AK', 'BK', 'ZP', 'KZ', 'RX', 'CC', 'YP', 'XL', 'MG'];
@@ -6299,16 +5974,30 @@ class CandlifyChart {
         this._dailyInsightCache = this._dailyInsightCache || {};
         this._brokerRadarCache = this._brokerRadarCache || {};
 
-        // 0. Toggle Collapse/Expand Market Insight Card (default tertutup biar hemat beban)
-        if (this.dom.dbInsightHeaderToggle) {
-            this.dom.dbInsightHeaderToggle.addEventListener('click', (e) => {
-                if (e.target.closest('.db-insight-tab')) return;
-                e.stopPropagation();
-                this.toggleDailyInsight();
+        // 0. Market View Date Controls (Date Picker, Prev/Next, Terbaru)
+        if (this.dom.marketDatePicker) {
+            this.dom.marketDatePicker.addEventListener('change', (e) => {
+                const picked = e.target.value;
+                if (picked) {
+                    this.selectedInsightDate = picked;
+                    this.loadDailyInsightForDate(picked);
+                }
+            });
+        }
+        if (this.dom.btnMarketDatePrev) {
+            this.dom.btnMarketDatePrev.addEventListener('click', () => this.stepMarketDate(-1));
+        }
+        if (this.dom.btnMarketDateNext) {
+            this.dom.btnMarketDateNext.addEventListener('click', () => this.stepMarketDate(1));
+        }
+        if (this.dom.btnMarketDateLatest) {
+            this.dom.btnMarketDateLatest.addEventListener('click', () => {
+                this.selectedInsightDate = null;
+                this.loadDailyInsightForDate(null);
             });
         }
 
-        // 1. Klik tanggal pada kalender sync
+        // 1. Klik tanggal pada kalender sync (di Settings > System Health) -> lompat ke Market Insight
         if (this.dom.calendarGrid) {
             this.dom.calendarGrid.addEventListener('click', (e) => {
                 const cell = e.target.closest('.cal-box.cal-clickable[data-date]');
@@ -6523,26 +6212,31 @@ class CandlifyChart {
         }).join('');
     }
 
-    toggleDailyInsight(forceOpen = null) {
-        const nextOpen = (forceOpen !== null) ? Boolean(forceOpen) : !this.isDailyInsightOpen;
-        this.isDailyInsightOpen = nextOpen;
-
-        if (this.dom.dbDailyInsightCard) {
-            this.dom.dbDailyInsightCard.classList.toggle('collapsed', !nextOpen);
+    stepMarketDate(delta) {
+        const trend = this._lastForeignInsight?.trend_20d || [];
+        const dates = trend.map(t => t.date).filter(Boolean).sort();
+        const cur = this.selectedInsightDate || (dates.length ? dates[dates.length - 1] : null);
+        if (cur && dates.length > 0) {
+            const idx = dates.indexOf(cur);
+            if (idx >= 0) {
+                const nextIdx = idx + delta;
+                if (nextIdx >= 0 && nextIdx < dates.length) {
+                    this.selectedInsightDate = dates[nextIdx];
+                    this.loadDailyInsightForDate(this.selectedInsightDate);
+                    return;
+                }
+            }
         }
-        if (this.dom.dailyInsightBody) {
-            this.dom.dailyInsightBody.classList.toggle('hidden', !nextOpen);
-        }
-        if (this.dom.dailyInsightTabsWrap) {
-            this.dom.dailyInsightTabsWrap.classList.toggle('hidden', !nextOpen);
-        }
-        if (this.dom.btnToggleDailyInsight) {
-            this.dom.btnToggleDailyInsight.setAttribute('aria-expanded', nextOpen ? 'true' : 'false');
-        }
-
-        if (nextOpen) {
-            this.loadDailyInsightForDate(this.selectedInsightDate || null);
-        }
+        const base = cur ? new Date(`${cur}T00:00:00`) : new Date();
+        let step = delta >= 0 ? 1 : -1;
+        do {
+            base.setDate(base.getDate() + step);
+        } while (base.getDay() === 0 || base.getDay() === 6);
+        const yyyy = base.getFullYear();
+        const mm = String(base.getMonth() + 1).padStart(2, '0');
+        const dd = String(base.getDate()).padStart(2, '0');
+        this.selectedInsightDate = `${yyyy}-${mm}-${dd}`;
+        this.loadDailyInsightForDate(this.selectedInsightDate);
     }
 
     selectInsightDate(dateStr) {
@@ -6550,13 +6244,16 @@ class CandlifyChart {
         if (this.dom.dailyInsightDateLabel) {
             this.dom.dailyInsightDateLabel.textContent = this.formatShortDateIndo(dateStr);
         }
+        if (this.dom.marketDatePicker && dateStr) {
+            this.dom.marketDatePicker.value = dateStr;
+        }
         if (this.dom.calendarGrid) {
             this.dom.calendarGrid.querySelectorAll('.cal-box.cal-selected').forEach(el => el.classList.remove('cal-selected'));
             const targetCell = this.dom.calendarGrid.querySelector(`.cal-box[data-date="${dateStr}"]`);
             if (targetCell) targetCell.classList.add('cal-selected');
         }
-        if (!this.isDailyInsightOpen) {
-            this.toggleDailyInsight(true);
+        if (this.currentView !== 'market') {
+            this.switchView('market');
         } else {
             this.loadDailyInsightForDate(dateStr);
         }
@@ -6605,8 +6302,8 @@ class CandlifyChart {
 
         try {
             const url = targetDate
-                ? `/api/database/daily-insight?date=${encodeURIComponent(targetDate)}`
-                : '/api/database/daily-insight';
+                ? `/api/market/daily-insight?date=${encodeURIComponent(targetDate)}`
+                : '/api/market/daily-insight';
             const res = await fetch(url);
             const json = await res.json();
             if (!res.ok || !json.success) {
@@ -6616,6 +6313,7 @@ class CandlifyChart {
             if (json.date) {
                 this._dailyInsightCache[json.date] = json;
                 this.selectedInsightDate = json.date;
+                if (this.dom.marketDatePicker) this.dom.marketDatePicker.value = json.date;
             }
             this.renderDailyForeignInsight(json);
         } catch (err) {
@@ -6763,10 +6461,14 @@ class CandlifyChart {
             });
             if (dt) params.set('date', dt);
 
-            const res = await fetch(`/api/database/broker-radar?${params.toString()}`);
+            const res = await fetch(`/api/market/broker-radar?${params.toString()}`);
             const json = await res.json();
             if (!res.ok || !json.success) {
                 throw new Error(json.detail || json.error || 'Gagal memuat broker radar');
+            }
+            if (json.date) {
+                this.selectedInsightDate = json.date;
+                if (this.dom.marketDatePicker) this.dom.marketDatePicker.value = json.date;
             }
             this._brokerRadarCache[cacheKey] = json;
             this.renderMultiBrokerRadar(json);
@@ -6920,26 +6622,12 @@ class CandlifyChart {
         const capital = this.riskSettings?.total_capital || 100000000;
         const riskPct = this.riskSettings?.risk_pct || 1.0;
         const defaultCat = this.riskSettings?.default_category || 'Breakout';
-        const source = this.riskSettings?.daily_source || 'neon_db';
 
-        // Settings View inputs
         if (this.dom.settingInputCapital) this.dom.settingInputCapital.value = capital;
         if (this.dom.settingSliderPct) this.dom.settingSliderPct.value = riskPct;
         if (this.dom.settingPctBadge) this.dom.settingPctBadge.textContent = `${riskPct.toFixed(2)}%`;
         if (this.dom.settingSelectCategory) this.dom.settingSelectCategory.value = defaultCat;
-        if (source === 'yahoo') {
-            if (this.dom.radioSourceYahoo) this.dom.radioSourceYahoo.checked = true;
-        } else {
-            if (this.dom.radioSourceNeon) this.dom.radioSourceNeon.checked = true;
-        }
         this.updateSettingsCalculations();
-
-        // Quick Risk Modal inputs
-        if (this.dom.riskInputCapital) this.dom.riskInputCapital.value = capital;
-        if (this.dom.riskSliderPct) this.dom.riskSliderPct.value = riskPct;
-        if (this.dom.riskPctBadge) this.dom.riskPctBadge.textContent = `${riskPct.toFixed(2)}%`;
-        if (this.dom.riskSelectCategory) this.dom.riskSelectCategory.value = defaultCat;
-        this.updateRiskCalculations();
     }
 
     async saveAllSettings() {
@@ -6947,7 +6635,6 @@ class CandlifyChart {
         const capital = parseFloat(String(rawCapital).replace(/[^0-9.]/g, '')) || 0;
         const pct = this.dom.settingSliderPct ? parseFloat(this.dom.settingSliderPct.value) || 1.0 : 1.0;
         const category = this.dom.settingSelectCategory?.value || this.riskSettings?.default_category || 'Breakout';
-        const source = this.dom.radioSourceYahoo && this.dom.radioSourceYahoo.checked ? 'yahoo' : 'neon_db';
 
         if (capital <= 0) {
             this.showToast('Total modal harus lebih besar dari 0!', 'warning');
@@ -6962,17 +6649,14 @@ class CandlifyChart {
                     total_capital: capital,
                     risk_pct: pct,
                     default_category: category,
-                    daily_source: source
+                    daily_source: 'neon_db'
                 })
             });
             const json = await res.json();
             if (res.ok && json.success) {
                 this.riskSettings = json.data;
                 this.populateSettingsFields();
-                this.updateDatabaseOverview();
-                this.showToast('Pengaturan feed & risiko berhasil disimpan! ⚙️', 'info');
-                // Flag chart refresh for when user switches back to chart view
-                this._needChartRefresh = true;
+                this.showToast('Pengaturan risiko berhasil disimpan! ⚙️', 'info');
             } else {
                 const errMsg = Array.isArray(json.detail) 
                     ? json.detail.map(d => d.msg || JSON.stringify(d)).join(', ') 
@@ -6981,31 +6665,6 @@ class CandlifyChart {
             }
         } catch (err) {
             this.showToast(`Error: ${err.message}`, 'error');
-        }
-    }
-
-    openRiskModal() {
-        if (!this.dom.riskModal || !this.dom.riskModalBackdrop) return;
-        this.populateSettingsFields();
-        this.dom.riskModalBackdrop.classList.remove('hidden');
-        this.dom.riskModal.classList.remove('hidden');
-    }
-
-    closeRiskModal() {
-        if (this.dom.riskModal) this.dom.riskModal.classList.add('hidden');
-        if (this.dom.riskModalBackdrop) this.dom.riskModalBackdrop.classList.add('hidden');
-    }
-
-    updateRiskCalculations() {
-        const capital = this.dom.riskInputCapital ? parseFloat(this.dom.riskInputCapital.value) || 0 : 0;
-        const pct = this.dom.riskSliderPct ? parseFloat(this.dom.riskSliderPct.value) || 1.0 : 1.0;
-        const nominal = Math.round(capital * (pct / 100.0));
-
-        if (this.dom.riskCapitalHint) {
-            this.dom.riskCapitalHint.textContent = `Rp ${Number(capital).toLocaleString('id-ID')}`;
-        }
-        if (this.dom.riskPreviewNominal) {
-            this.dom.riskPreviewNominal.textContent = `Rp ${Number(nominal).toLocaleString('id-ID')}`;
         }
     }
 
@@ -7019,47 +6678,6 @@ class CandlifyChart {
         }
         if (this.dom.settingPreviewNominal) {
             this.dom.settingPreviewNominal.textContent = `Rp ${Number(nominal).toLocaleString('id-ID')}`;
-        }
-    }
-
-    async submitRiskSettings() {
-        const rawCapital = this.dom.riskInputCapital ? this.dom.riskInputCapital.value : '100000000';
-        const capital = parseFloat(String(rawCapital).replace(/[^0-9.]/g, '')) || 0;
-        const pct = this.dom.riskSliderPct ? parseFloat(this.dom.riskSliderPct.value) || 1.0 : 1.0;
-        const category = this.dom.riskSelectCategory?.value || this.riskSettings?.default_category || 'Breakout';
-        const source = this.riskSettings?.daily_source || 'neon_db';
-
-        if (capital <= 0) {
-            this.showToast('Total modal harus lebih besar dari 0!', 'warning');
-            return;
-        }
-
-        try {
-            const res = await fetch('/api/settings/risk', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    total_capital: capital,
-                    risk_pct: pct,
-                    default_category: category,
-                    daily_source: source
-                })
-            });
-            const json = await res.json();
-            if (res.ok && json.success) {
-                this.riskSettings = json.data;
-                this.populateSettingsFields();
-                this.updateDatabaseOverview();
-                this.closeRiskModal();
-                this.showToast('Pengaturan modal & risiko berhasil disimpan! ⚙️', 'info');
-            } else {
-                const errMsg = Array.isArray(json.detail) 
-                    ? json.detail.map(d => d.msg || JSON.stringify(d)).join(', ') 
-                    : (json.detail || 'Gagal menyimpan settings');
-                throw new Error(errMsg);
-            }
-        } catch (err) {
-            this.showToast(`Error: ${err.message}`, 'error');
         }
     }
 
@@ -7103,16 +6721,12 @@ class CandlifyChart {
         }
     }
 
-    async openDocModal(slug = 'bandarmology', title = 'Kitab Pre-Breakout & Bandarmology', subtitle = 'Dokumentasi Resmi Candlify', icon = '📖') {
+    async openDocModal(slug = '02_strategi_dan_kinerja_pre_breakout', title = 'Strategi & Kinerja Pre-Breakout', subtitle = 'Dokumentasi Resmi Candlify', icon = '📖') {
         const docModal = document.getElementById('doc-reader-modal');
         const docContent = document.getElementById('doc-reader-content');
         const docModalTitle = document.getElementById('doc-modal-title');
         const docModalSub = document.getElementById('doc-modal-subtitle');
         const docModalIcon = document.getElementById('doc-modal-icon');
-        const aiBar = document.getElementById('doc-ai-report-bar');
-        const btnSummary = document.getElementById('btn-doc-mode-summary');
-        const btnFull = document.getElementById('btn-doc-mode-full');
-        const selDate = document.getElementById('select-ai-report-date');
 
         if (!docModal || !docContent) return;
 
@@ -7120,67 +6734,6 @@ class CandlifyChart {
         if (docModalTitle) docModalTitle.textContent = title;
         if (docModalSub) docModalSub.textContent = subtitle;
         if (docModalIcon) docModalIcon.textContent = icon;
-
-        const isPerfDoc = (String(slug || '').toLowerCase() === '04_laporan_kinerja_pre_breakout');
-        if (aiBar) {
-            aiBar.classList.toggle('hidden', !isPerfDoc);
-        }
-        if (btnSummary) btnSummary.classList.add('active');
-        if (btnFull) btnFull.classList.remove('active');
-        if (selDate) selDate.classList.add('hidden');
-
-        const renderMdIntoDoc = (mdText) => {
-            if (window.marked && typeof window.marked.parse === 'function') {
-                docContent.innerHTML = window.marked.parse(mdText);
-            } else {
-                docContent.innerHTML = `<pre style="white-space: pre-wrap; color:#e2e8f0;">${escapeHtml(mdText)}</pre>`;
-            }
-            docContent.scrollTop = 0;
-        };
-
-        const loadAiFullReport = async (targetDate = null) => {
-            docContent.innerHTML = `
-                <div style="text-align: center; padding: 40px; color: var(--text-muted);">
-                    <div style="font-size: 24px; margin-bottom: 10px;">🤖</div>
-                    Memuat laporan analisis AI lengkap...
-                </div>
-            `;
-            try {
-                const apiUrl = targetDate
-                    ? `/api/reports/ai-daily?date=${encodeURIComponent(targetDate)}`
-                    : '/api/reports/ai-daily';
-                const r = await fetch(apiUrl);
-                const payload = await r.json();
-                if (!r.ok || !payload.success) {
-                    throw new Error(payload.detail || payload.error || 'Gagal memuat laporan AI');
-                }
-                const dates = payload.available_dates || [];
-                const rep = payload.report;
-                if (selDate) {
-                    if (dates.length > 0) {
-                        selDate.innerHTML = dates.map(d => `<option value="${escapeHtml(d.date)}">${escapeHtml(d.date)}</option>`).join('');
-                        if (rep && rep.date) selDate.value = rep.date;
-                        selDate.classList.remove('hidden');
-                    } else {
-                        selDate.classList.add('hidden');
-                    }
-                }
-                if (!rep || !rep.full_report_md) {
-                    docContent.innerHTML = `
-                        <div style="text-align:center; padding: 36px 20px; color: var(--text-muted);">
-                            <div style="font-size: 28px; margin-bottom: 8px;">🤖</div>
-                            <strong style="color:#e2e8f0;">Belum Ada Laporan AI Harian Tersimpan</strong><br>
-                            <span style="font-size: 12px;">Laporan otomatis dibuat setiap sore setelah data Harga, IDX Official, dan Broksum lengkap.</span>
-                        </div>
-                    `;
-                    return;
-                }
-                const headerMd = `> 🤖 **AI Daily Quant Report** • Tanggal: **\`${rep.date}\`** • Model: **\`${rep.model_used}\`** *(thinking: ${rep.thinking_level})*\n\n---\n\n`;
-                renderMdIntoDoc(headerMd + rep.full_report_md);
-            } catch (err) {
-                docContent.innerHTML = `<div style="color:#f87171; padding:20px;">Gagal memuat laporan AI: ${escapeHtml(err.message)}</div>`;
-            }
-        };
 
         docContent.innerHTML = `
             <div style="text-align: center; padding: 40px; color: var(--text-muted);">
@@ -7190,33 +6743,18 @@ class CandlifyChart {
         `;
 
         try {
-            const url = (slug === 'bandarmology' || slug === 'bandarmology_pre_breakout') ? '/api/docs/bandarmology' : `/api/docs/${encodeURIComponent(slug)}`;
+            const url = `/api/docs/${encodeURIComponent(slug)}`;
             const res = await fetch(url);
             const data = await res.json();
             if (data.success && data.markdown) {
-                this._lastSummaryDocMarkdown = data.markdown;
                 if (data.title && docModalTitle) docModalTitle.textContent = data.title;
                 if (data.icon && docModalIcon) docModalIcon.textContent = data.icon;
-                renderMdIntoDoc(data.markdown);
-
-                if (isPerfDoc && btnSummary && btnFull && selDate) {
-                    btnSummary.onclick = () => {
-                        btnSummary.classList.add('active');
-                        btnFull.classList.remove('active');
-                        selDate.classList.add('hidden');
-                        renderMdIntoDoc(this._lastSummaryDocMarkdown || '');
-                    };
-                    btnFull.onclick = () => {
-                        btnFull.classList.add('active');
-                        btnSummary.classList.remove('active');
-                        loadAiFullReport(selDate.value || null);
-                    };
-                    selDate.onchange = () => {
-                        if (btnFull.classList.contains('active')) {
-                            loadAiFullReport(selDate.value);
-                        }
-                    };
+                if (window.marked && typeof window.marked.parse === 'function') {
+                    docContent.innerHTML = window.marked.parse(data.markdown);
+                } else {
+                    docContent.innerHTML = `<pre style="white-space: pre-wrap; color:#e2e8f0;">${escapeHtml(data.markdown)}</pre>`;
                 }
+                docContent.scrollTop = 0;
             } else {
                 docContent.innerHTML = '<div style="color:#f87171; padding:20px;">Gagal memuat dokumen panduan.</div>';
             }
@@ -7431,6 +6969,7 @@ class CandlifyChart {
             const json = await res.json();
             if (json.success && Array.isArray(json.data)) {
                 this.tradingPlans = json.data;
+                this.portfolioSummary = json.summary || null;
                 this.updateJournalStatsUI();
                 this.renderTradingPlans();
             }
@@ -7511,6 +7050,17 @@ class CandlifyChart {
 
         if (this.dom.journalCountBadge) {
             this.dom.journalCountBadge.textContent = `${plans.length} Posisi`;
+        }
+
+        const pSum = this.portfolioSummary || {};
+        const heatPct = Number(pSum.portfolio_heat_pct ?? 0);
+        const remCash = Number(pSum.remaining_cash ?? (Number(this.riskSettings?.total_capital || 100000000)));
+        if (this.dom.statPortfolioHeat) {
+            this.dom.statPortfolioHeat.textContent = `${heatPct.toFixed(1)}%`;
+            this.dom.statPortfolioHeat.style.color = heatPct >= 6 ? '#f43f5e' : (heatPct >= 3 ? '#fbbf24' : '#34d399');
+        }
+        if (this.dom.statRemainingCash) {
+            this.dom.statRemainingCash.textContent = `Rp ${Math.round(remCash).toLocaleString('id-ID')}`;
         }
     }
 
@@ -7767,8 +7317,15 @@ class CandlifyChart {
             this.dom.planSelectStatus.value = prefill?.status || 'ANTRI';
         }
 
-        if (this.dom.planSelectOrderType) {
-            this.dom.planSelectOrderType.value = prefill?.order_type || 'LIMIT';
+        if (this.dom.planModalHeatSummary) {
+            const pSum = this.portfolioSummary || {};
+            const heatPct = Number(pSum.portfolio_heat_pct ?? 0);
+            const remCash = Number(pSum.remaining_cash ?? (Number(this.riskSettings?.total_capital || 100000000)));
+            this.dom.planModalHeatSummary.textContent = `🔥 Heat Aktif: ${heatPct.toFixed(1)}% • 💵 Sisa Kas: Rp ${Math.round(remCash).toLocaleString('id-ID')}`;
+        }
+        if (this.dom.planOverRiskWarning) {
+            this.dom.planOverRiskWarning.classList.add('hidden');
+            this.dom.planOverRiskWarning.textContent = '';
         }
 
         // Live stock price lookup as default entry
@@ -7855,8 +7412,19 @@ class CandlifyChart {
 
         const riskPerShare = entry - sl;
         const riskPerLot = riskPerShare * 100;
-        const recLots = riskPerLot > 0 ? Math.max(1, Math.floor(maxRiskRp / riskPerLot)) : 1;
+        const rawRecLots = riskPerLot > 0 ? Math.floor(maxRiskRp / riskPerLot) : 1;
+        const recLots = Math.max(1, rawRecLots);
         this._recommendedLot = recLots;
+
+        if (this.dom.planOverRiskWarning) {
+            if (rawRecLots < 1 && riskPerLot > maxRiskRp) {
+                this.dom.planOverRiskWarning.textContent = `⚠️ Over-Risk: Risiko minimal 1 lot (Rp ${Math.round(riskPerLot).toLocaleString('id-ID')}) melebihi batas risiko per setup (Rp ${Math.round(maxRiskRp).toLocaleString('id-ID')}).`;
+                this.dom.planOverRiskWarning.classList.remove('hidden');
+            } else {
+                this.dom.planOverRiskWarning.classList.add('hidden');
+                this.dom.planOverRiskWarning.textContent = '';
+            }
+        }
 
         if (this.dom.planCalcSettingHint) {
             const symInput = (this.dom.planInputSymbol?.value || '').replace('IDX:', '').replace('.JK', '').toUpperCase().trim();
@@ -7908,7 +7476,7 @@ class CandlifyChart {
         const symbol = (this.dom.planInputSymbol?.value || '').replace('IDX:', '').replace('.JK', '').toUpperCase().trim();
         const category = this.dom.planSelectCategory?.value || 'Breakout';
         const status = this.dom.planSelectStatus?.value || 'ANTRI';
-        const orderType = this.dom.planSelectOrderType?.value || 'LIMIT';
+        const orderType = 'LIMIT';
         const entryPrice = parseFloat(this.dom.planInputEntry?.value) || 0;
         const slPrice = parseFloat(this.dom.planInputSl?.value) || 0;
         const tp1Price = parseFloat(this.dom.planInputTp1?.value) || 0;
@@ -8193,6 +7761,7 @@ class CandlifyChart {
     }
     
     async loadData(symbol, interval) {
+        this.ensureChartInitialized();
         // P0 #2: Batalkan request sebelumnya yang masih berjalan
         if (this.abortController) {
             this.abortController.abort();
@@ -8203,13 +7772,10 @@ class CandlifyChart {
         this.showLoading(true);
         
         try {
-            // P1 #9: Encode URL parameter
+            // P1 #9: Encode URL parameter (Auto-Hybrid 1D dijalankan di backend)
             const symEnc = encodeURIComponent(symbol);
             const intEnc = encodeURIComponent(interval);
-            let historyUrl = `/api/history?symbol=${symEnc}&interval=${intEnc}`;
-            if (interval === '1d' && this.riskSettings && this.riskSettings.daily_source) {
-                historyUrl += `&source=${encodeURIComponent(this.riskSettings.daily_source)}`;
-            }
+            const historyUrl = `/api/history?symbol=${symEnc}&interval=${intEnc}`;
 
             // Fetch history & Bandarmologi secara paralel
             const needBandarFetch = !this.bandarData || this.bandarData.symbol !== symbol;
@@ -8252,7 +7818,8 @@ class CandlifyChart {
                 this.syncBandarDataToCandles(json.data);
 
                 // Apply data ke KLineCharts
-                this.chart.applyNewData(json.data);
+                if (this.chart) this.chart.applyNewData(json.data);
+                this._lastChartLoadedKey = `${symbol}_${interval}`;
                 
                 // Muat coretan manual tersimpan untuk emiten ini dari localStorage
                 this.loadOverlaysForSymbol(this.currentSymbol);

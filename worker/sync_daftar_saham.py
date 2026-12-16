@@ -114,6 +114,48 @@ def sync_to_database(records: List[StockRecord]) -> int:
             "papan": r.listing_board,
         })
 
+    if dialect == "postgresql" and params_list:
+        raw_conn = None
+        try:
+            from psycopg2.extras import execute_values
+            raw_conn = engine.raw_connection()
+            cursor = raw_conn.cursor()
+            fast_sql = """
+                INSERT INTO daftar_saham (
+                    kode, no, nama_perusahaan, tanggal_pencatatan, saham, papan_pencatatan, tanggal_update
+                ) VALUES %s
+                ON CONFLICT (kode) DO UPDATE SET
+                    no = EXCLUDED.no,
+                    nama_perusahaan = EXCLUDED.nama_perusahaan,
+                    tanggal_pencatatan = EXCLUDED.tanggal_pencatatan,
+                    saham = EXCLUDED.saham,
+                    papan_pencatatan = EXCLUDED.papan_pencatatan,
+                    tanggal_update = CURRENT_DATE
+            """
+            today_val = datetime.now().date()
+            data_tuples = [
+                (p["kode"], p["no"], p["nama"], p["tgl"], p["saham"], p["papan"], today_val)
+                for p in params_list
+            ]
+            execute_values(cursor, fast_sql, data_tuples, page_size=1000)
+            raw_conn.commit()
+            updated_count = len(params_list)
+            logger.info("✅ Database daftar_saham tersinkronisasi (fast execute_values): %d emiten terupdate.", updated_count)
+            return updated_count
+        except Exception as pg_err:
+            if raw_conn is not None:
+                try:
+                    raw_conn.rollback()
+                except Exception:
+                    pass
+            logger.warning("⚠️ execute_values daftar_saham gagal (%s), fallback ke standard execute...", pg_err)
+        finally:
+            if raw_conn is not None:
+                try:
+                    raw_conn.close()
+                except Exception:
+                    pass
+
     with engine.begin() as conn:
         conn.execute(upsert_stmt, params_list)
 

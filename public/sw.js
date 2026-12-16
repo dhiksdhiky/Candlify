@@ -1,48 +1,55 @@
 /**
  * Candlify v2 Service Worker
- * Strategy: Network-First with Cache Fallback (Sesuai Panduan pwa_config.md)
+ * Strategy: Cache-First for static vendor assets, Network-First (2.5s timeout) for app shell
  */
 
-const CACHE_NAME = 'candlify-v2-2.5.0';
+const CACHE_NAME = 'candlify-v2-2.6.0';
+
+const VENDOR_ASSETS = [
+  './js/klinecharts.min.js',
+  './js/marked.min.js',
+  './icons/icon-192.png',
+  './icons/icon-512.png',
+  './favicon.ico'
+];
 
 const urlsToCache = [
   './',
   './index.html',
   './manifest.json',
-  './favicon.ico',
   './css/style.css',
   './js/chart.js',
-  './js/klinecharts.min.js',
-  './js/marked.min.js',
-  './icons/icon-192.png',
-  './icons/icon-512.png'
+  ...VENDOR_ASSETS
 ];
 
-// Install Event: Simpan aset statis awal ke cache
 self.addEventListener('install', event => {
-  self.skipWaiting(); // Memaksa SW baru untuk langsung aktif
+  self.skipWaiting();
   event.waitUntil(
     caches.open(CACHE_NAME).then(cache => cache.addAll(urlsToCache))
   );
 });
 
-// Activate Event: Bersihkan cache versi lama
 self.addEventListener('activate', event => {
   event.waitUntil(
     caches.keys().then(keys => Promise.all(
       keys.filter(key => key !== CACHE_NAME).map(key => caches.delete(key))
     ))
   );
-  self.clients.claim(); // Langsung kontrol semua tab yang terbuka
+  self.clients.claim();
 });
 
-// Fetch Event: Hanya tangani HTTP GET
+function fetchWithTimeout(request, ms = 2500) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), ms);
+  return fetch(request, { signal: ctrl.signal }).finally(() => clearTimeout(timer));
+}
+
 self.addEventListener('fetch', event => {
   if (event.request.method !== 'GET') return;
 
   const url = new URL(event.request.url);
+  if (url.origin !== self.location.origin) return;
 
-  // Jangan simpan API calls di Service Worker (biarkan backend in-memory TTL & CDN yang handle)
   if (url.pathname.startsWith('/api/')) {
     event.respondWith(
       fetch(event.request).catch(() => {
@@ -57,9 +64,25 @@ self.addEventListener('fetch', event => {
     return;
   }
 
-  // Network-First untuk file statis dengan Fallback ke Cache
+  const isVendor = VENDOR_ASSETS.some(p => url.pathname.endsWith(p.replace('./', '/')));
+  if (isVendor) {
+    event.respondWith(
+      caches.match(event.request, { ignoreSearch: true }).then(cached => {
+        if (cached) return cached;
+        return fetch(event.request).then(resp => {
+          if (resp && resp.status === 200 && resp.type === 'basic') {
+            const copy = resp.clone();
+            caches.open(CACHE_NAME).then(cache => cache.put(event.request, copy));
+          }
+          return resp;
+        });
+      })
+    );
+    return;
+  }
+
   event.respondWith(
-    fetch(event.request)
+    fetchWithTimeout(event.request, 2500)
       .then(response => {
         if (response && response.status === 200 && response.type === 'basic') {
           const responseToCache = response.clone();
@@ -68,12 +91,12 @@ self.addEventListener('fetch', event => {
         return response;
       })
       .catch(() => {
-        return caches.match(event.request).then(cachedResponse => {
+        return caches.match(event.request, { ignoreSearch: true }).then(cachedResponse => {
           if (cachedResponse) return cachedResponse;
-          // Fallback navigasi ke index.html jika offline
           if (event.request.mode === 'navigate') {
-            return caches.match('./index.html');
+            return caches.match('./index.html', { ignoreSearch: true });
           }
+          return Response.error();
         });
       })
   );

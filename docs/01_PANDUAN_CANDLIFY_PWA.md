@@ -1,18 +1,18 @@
 # 📱 PANDUAN PENGGUNAAN CANDLIFY PWA & KAMUS FITUR
 
-> **Buku Manual Resmi Candlify v2.5 — Antarmuka Pengguna & Navigasi Kuantitatif**  
-> *Panduan komprehensif seluruh modul analitik, navigasi 5 tab, keterangan setiap tombol & tools chart, badge Order Flow, kalkulator position sizing money management, serta log pembaruan terkini.*
+> **Buku Manual Resmi Candlify v2.6 — Antarmuka Pengguna & Navigasi Kuantitatif**  
+> *Panduan ringkas 4 tab utama PWA, Auto-Hybrid 1D chart, 4 preset Screener, `+ Plan` handoff, Portfolio Heat, dan kamus notasi BEI.*
 
 ---
 
 ## 📑 DAFTAR ISI
 1. [Sekilas tentang Candlify V2](#1-sekilas-tentang-candlify-v2)
-2. [Navigasi 5 Tab Utama](#2-navigasi-5-tab-utama)
+2. [Navigasi 4 Tab Utama](#2-navigasi-4-tab-utama)
 3. [Kamus Tombol & Fitur Chart Interaktif](#3-kamus-tombol--fitur-chart-interaktif)
 4. [Membaca Order Flow & Broker Summary](#4-membaca-order-flow--broker-summary)
-5. [Manajemen Watchlist & Multi-Kategori](#5-manajemen-watchlist--multi-kategori)
-6. [Kalkulator Trading Plan & Position Sizing](#6-kalkulator-trading-plan--position-sizing)
-7. [Pengaturan Feed & Preferensi Akun](#7-pengaturan-feed--preferensi-akun)
+5. [Portfolio: Watchlist & Trading Plan (+ Heat)](#5-portfolio-watchlist--trading-plan--heat)
+6. [Screener (4 Preset & 6 Sort)](#6-screener-4-preset--6-sort)
+7. [Settings & System Health](#7-settings--system-health)
 8. [🚀 Catatan Rilis & Log Pembaruan (Changelog)](#8--catatan-rilis--log-pembaruan-changelog)
 
 ---
@@ -28,17 +28,18 @@ Aplikasi ini dapat diakses melalui browser komputer maupun diinstal sebagai apli
 
 ---
 
-## 2. Navigasi 5 Tab Utama
+## 2. Navigasi 4 Tab Utama
 
-Di bagian bawah layar (Floating Glass Bottom Navigation), tersedia 5 menu utama:
+Di bagian bawah layar (Floating Glass Bottom Navigation), tersedia 4 menu utama yang padat dan responsif satu tangan:
 
 | Tab | Ikon | Fungsi Utama |
 |---|:---:|---|
-| **Database** | 🗄️ | Pusat sinkronisasi database Neon PostgreSQL, kalender bursa, riwayat data historis emiten, dan ringkasan status engine. |
-| **Screener** | 🔍 | Penyaring saham otomatis berbasis algoritma Pre-Breakout Base V2, ranking skor dominansi, filter papan bursa, dan pencarian cepat. |
-| **Chart** | 📈 | Area kerja analisis teknikal utama: candlestick multi-timeframe, indikator MA20, volume, SnR lines, serta badge Order Flow bandar. |
-| **Watchlist** | ⭐ | Manajemen daftar pantau saham dengan pengelompokan multi-kategori, target entry, catatan personal, dan pembuatan trading plan. |
-| **Settings** | ⚙️ | Pengaturan preferensi akun: modal portofolio, batas toleransi risiko per posisi, feed candlestick harian, serta pusat buku panduan edukasi. |
+| **Market** | 📊 | **Daily Market Insight** (Foreign Flow BEI, Barometer Breadth, Tren 20H, dan Multi-Broker Radar 1D/5D/20D) lengkap dengan pemilih tanggal bursa (`◀`/`▶`/Date Picker/`Terbaru`). |
+| **Screener** | 🎯 | Penyaring 880+ emiten IDX dengan **4 preset inti** (*Pre-Breakout Base V2, Foreign Inflow, Whale Footprint, Breakout 20D*) dan **6 opsi sort**, plus badge **Late +X%** bila harga sudah lari >5% di atas sinyal. |
+| **Portfolio** | 💼 | Gabungan **Watchlist** (multi-kategori & age heatmap) dan **Trading Plan** (auto position sizing net-fee, **Portfolio Heat**, & status eksekusi) via segmented switcher `[⭐ Watchlist | 🎯 Plan]`. |
+| **Settings** | ⚙️ | Profil modal & risiko per setup, akses **Pusat Panduan**, serta bagian **System Health & Sync** (Data Overview, Kalender Sinkronisasi, Bot Issues 48h, & Upload Master `.xlsx`). |
+
+Tap saham di **Screener**, **Market**, atau **Portfolio** akan membuka **Chart View** secara *full-screen*.
 
 ---
 
@@ -67,15 +68,13 @@ Saat membuka tab **Chart**, antarmuka terbagi menjadi beberapa area kendali yang
    * Jika ikon bergaris putih (`☆`): Saham belum ada di watchlist. Sekali klik akan membuka modal penyimpanan.
    * Jika ikon kuning menyala (`⭐`): Saham sudah ada di watchlist. Klik untuk mengubah kategori atau melihat catatan.
 
-### B. Bar Indikator & Timeframe
-1. **Timeframe Pills (`1D`, `1W`, `1M`, `1h`, `15m`, `5m`, `1m`)**:
-   * Mengubah periode candle chart. Default adalah `1D` (Harian).
-2. **Tombol `MA20`**:
-   * Mengaktifkan/menonaktifkan garis rata-rata 20 hari bursa (garis oranye tipis). Dalam strategi Pre-Breakout, harga wajib bertahan di atas MA20.
-3. **Tombol `SnR` (Support & Resistance)**:
-   * Menghitung dan menggambar garis otomatis pivot support dan resistance horizontal berbasis harga tertinggi/terendah historis.
-4. **Tombol `⚙️ SnR`**:
-   * Mengatur sensitivitas deteksi titik pivot SnR (periode swing high/low).
+### B. Bar Indikator, Auto-Hybrid 1D & Tombol `+ Plan`
+1. **Timeframe Dropdown (`1D`, `1W`, `4H`, `1H`, `15m`, `5m`)**:
+   * Default timeframe adalah **`1D` (Auto-Hybrid)**: menarik data historis resmi dari Neon PostgreSQL dan otomatis menyambungkan bar hari ini dari Yahoo Finance saat jam bursa (Senin–Jumat $\ge$ 09:00 WIB) bila bar hari ini belum masuk database.
+2. **Tombol `+ Plan`**:
+   * Membuka kalkulator **Trading Plan** langsung dari Chart dengan *auto-prefill* ticker aktif, harga terkini, saran Stop Loss (memprioritaskan `HMB` bila berada di rentang support dekat, atau -3%), dan TP1 (R:R 1:2).
+3. **Indikator Teknikal (`EMA`, `BOLL`, `MACD`, `RSI`, `HMB Line`, `Net Flow`, `Auto SnR`)**:
+   * Tersedia lewat sheet `📊 Indikator` beserta pengaturan sensitivitas pivot `SnR`.
 
 ---
 
@@ -132,88 +131,50 @@ Tepat di bawah rasio buy/sell, terdapat dua kartu berdampingan (kanan-kiri) yang
 
 ---
 
-## 5. Manajemen Watchlist & Multi-Kategori
+## 5. Portfolio: Watchlist & Trading Plan (+ Heat)
 
-Tab Watchlist didesain ultra-kompak dan anti-offside di layar smartphone untuk memisahkan saham berdasarkan gaya trading atau status setup:
+Tab **Portfolio** menyatukan **Watchlist** dan **Trading Plan** lewat tombol switcher `[⭐ Watchlist | 🎯 Plan]` di header atas:
 
-1. **Tab Kategori Pinned ("Semua")**:
-   * Menampilkan seluruh saham dari semua kategori dalam satu daftar terpadu.
-   * Di sebelah tombol *Semua*, terdapat tombol gerigi `⚙️` untuk mengelola, menambah, atau mengubah nama kategori watchlist.
-2. **Kategori Kustom (Swipeable Chips) & Auto-Hide Badge**:
-   * Geser ke kanan untuk melihat kategori khusus seperti `💥 Breakout`, `Vol Breakout`, `Akumulasi`, atau nama buatan sendiri.
-   * Badge biru nama kategori hanya muncul saat tab **`Semua`** aktif; ketika tab kategori spesifik dipilih, badge kategori otomatis disembunyikan agar baris kartu lebih lega.
-3. **Indikator Angka Umur Pantauan (*Time-Stop Heatmap*)**:
-   * Umur pantauan ditampilkan berupa **angka jumlah hari murni** di dalam badge estetik ber-border dengan 3 tingkat warna sesuai SOP *Time Barrier*:
-     * 🟢 **Hijau (`0` – `5` hari)**: *Fresh Setup* — saham baru masuk radar pantauan.
-     * 🟡 **Kuning/Amber (`6` – `13` hari)**: *Maturing* — sudah lebih dari seminggu berada di area konsolidasi.
-     * 🔴 **Merah (`14+` hari)**: *Stale / Evaluasi* — sudah $\ge 2$ minggu belum breakout, sinyal evaluasi untuk rotasi modal.
-4. **Indikator Inline Target Entry (`🎯 Area Beli`)**:
-   * Jika saham memiliki *Target Entry*, angkanya tampil langsung di baris sub-judul (`🎯 1.150 • Nama Emiten`).
-   * Saat harga pasar berada di dekat *Target Entry* ($\pm 2.5\%$), teks target dan sisi kiri kartu otomatis menyala hijau zamrud sebagai penanda siap eksekusi.
-5. **Penyimpanan Multi-Kategori (Modal Bintang ⭐)**:
-   * Satu saham dapat dimasukkan ke dalam beberapa kategori sekaligus (misal: *BBRI* masuk ke `Swing` sekaligus `Pantau Dividen`).
-   * Tampilan modal terbuka bersih tanpa flicker, memberikan kebebasan memilih kategori sebelum menekan tombol simpan.
-6. **Tombol Aksi pada Kartu Watchlist**:
-   * `🎯 Target/Plan`: Membuka modal kalkulator Trading Plan untuk menghitung lot dan stop loss.
-   * `✏️ Edit`: Mengubah catatan (*notes*), target entry, dan kategori watchlist.
-   * `🗑️ Hapus`: Menghapus saham dari watchlist terpilih.
+### A. Watchlist Multi-Kategori & Time-Stop Heatmap
+1. **Tab Kategori ("Semua") + Tombol `⚙️`**: Mengelompokkan pantauan multi-kategori tanpa duplikasi kerja, dengan badge **umur pantauan** (*🟢 0–5 hari Fresh, 🟡 6–13 hari Maturing, 🔴 14+ hari Stale*).
+2. **Target Entry Highlight (`🎯 Area Beli`)**: Jika harga pasar menyentuh $\pm 2.5\%$ dari Target Entry, teks target otomatis menyala hijau.
+3. **Aksi Kartu**: `🎯` (**+ Plan** langsung ke kalkulator), `✏️ Edit` catatan/target/kategori, dan `🗑️ Hapus`.
+
+### B. Trading Plan, Fee IDX & Portfolio Heat
+Kalkulator menerapkan *Dual-Constraint Position Sizing* yang sudah memperhitungkan **biaya transaksi IDX** (`Buy 0.15%`, `Sell 0.25%`):
+$$\text{Risk / Lembar (Net)} = \text{Entry} \times 1.0015 - \text{SL} \times 0.9975$$
+$$\text{Alokasi Lot} = \min\left(\left\lfloor\frac{\text{Maks. Risk Rp}}{\text{Risk / Lembar} \times 100}\right\rfloor,\ \left\lfloor\frac{\text{Modal} \times 20\%}{\text{Entry} \times 100}\right\rfloor\right)$$
+* **Portfolio Heat & Sisa Kas**: Bar ringkasan menampilkan persentase total modal yang sedang berisiko di seluruh posisi `HOLDING` + `ANTRI` serta sisa kas tersedia. Jika 1 lot minimal sudah melampaui batas risiko/setup, muncul peringatan **Over-Risk**.
+* **Validasi Fraksi Harga BEI (`tick_warning`)**: Memberi penanda bila Entry/SL/TP tidak sejajar dengan fraksi tick resmi IDX.
 
 ---
 
-## 6. Kalkulator Trading Plan & Position Sizing
+## 6. Screener (4 Preset & 6 Sort)
 
-Fitur Trading Plan menerapkan disiplin *Dual-Constraint Position Sizing* profesional:
-
-### Rumus Matematis:
-$$\text{Nominal Risiko} = \text{Total Modal Portofolio} \times \text{Toleransi Risiko \%}$$
-
-$$\text{Jarak Risiko per Lembar} = \text{Harga Entry} - \text{Level Stop Loss}$$
-
-$$\text{Alokasi Lot Maksimal} = \left\lfloor \frac{\text{Nominal Risiko}}{\text{Jarak Risiko per Lembar} \times 100} \right\rfloor$$
-
-### Keamanan Tambahan:
-* **Cap Maksimum Alokasi**: Sistem membatasi nilai total pembelian tidak boleh melebihi persentase modal yang aman (default: maksimal 25% modal per posisi saham) guna menghindari konsentrasi risiko yang berlebihan (*over-betting*).
-* **Perhitungan Risk-to-Reward (RRR)**: Membandingkan potensi keuntungan hingga target resisten dengan jarak risiko stop loss. Disarankan hanya mengambil setup dengan $\text{RRR} \ge 1:2$.
+* **4 Preset Inti**: `🎯 Pre-Breakout Base V2`, `🌐 Foreign Inflow`, `🐳 Whale Footprint`, dan `💥 Breakout High 20D` (semuanya dilindungi filter likuiditas `>= Rp 1 Miliar` & non-FCA).
+* **6 Sorting Inti**: `% Chg High`, `Volume High`, `🎯 Skor Sinyal`, `🌐 Net Asing`, `🐳 Whale Ratio`, dan `Market Cap`.
+* **Badge `Late +X%`**: Muncul pada preset Pre-Breakout bila harga live sudah naik $> 5\%$ di atas harga sinyal agar trader tidak *chasing* pucuk.
 
 ---
 
-## 7. Pengaturan Feed & Preferensi Akun
+## 7. Settings & System Health
 
-Di tab **Settings**, Mas Dhika dapat menyesuaikan konfigurasi mesin sesuai kenyamanan:
+1. **Manajemen Risiko Portofolio**: Atur **Total Modal** dan **Toleransi Risiko (%)** per setup yang langsung menyinkronkan kalkulator Trading Plan & Portfolio Heat.
+2. **Pusat Panduan & Dokumentasi**: Memuat 2 panduan resmi secara dinamis (termasuk Scorecard Pre-Breakout Live dari Neon DB).
+3. **System Health & Sync**: Menampilkan status engine Neon DB, **Data Overview**, **Kalender Sinkronisasi** (tap tanggal aktif untuk langsung membuka Market Insight pada tanggal tersebut), **Bot Issues (48h)**, dan **Upload Master `.xlsx`**.
 
-1. **Sumber Data 1D (`⚡ Neon DB` vs `🌐 Yahoo`)**:
-   * **Neon DB**: Mengambil candlestick langsung dari database master internal yang tersinkronisasi dengan data resmi bursa dan broksum.
-   * **Yahoo**: Mengambil candlestick langsung dari feed Yahoo Finance sebagai pembanding cadangan.
-2. **Total Modal Portofolio & Toleransi Risiko**:
-   * Input nominal modal trading riil yang dimiliki (contoh: Rp 50.000.000).
-   * Slider toleransi risiko per posisi (contoh: 1.0% = Rp 500.000).
-   * Nilai ini secara otomatis menjadi acuan dasar pada seluruh kalkulator Trading Plan dan Screener.
-3. **Pusat Panduan & Dokumentasi Dinamis**:
-   * Mengakses seluruh buku materi strategi, teori bandarmologi, dan modul SOP langsung di dalam aplikasi.
-
-### C. Singkatan Papan Pencatatan & Notasi Khusus BEI
-Candlify secara otomatis mengidentifikasi klasifikasi papan dan status risiko setiap emiten langsung dari Bursa Efek Indonesia dengan kode singkatan 3 huruf yang ringkas di kartu Screener & Watchlist:
-
-1. **Kode Singkatan Papan Pencatatan:**
-   * **`UTM` (Papan Utama)**: Emiten mapan dengan aset besar dan rekam jejak keuangan solid (contoh: BBCA, BMRI).
-   * **`PGM` (Papan Pengembangan)**: Emiten dalam fase bertumbuh.
-   * **`AKS` (Papan Akselerasi)**: Emiten skala kecil/menengah (UKM) dengan pertumbuhan cepat.
-   * **`EKB` (Papan Ekonomi Baru / New Economy)**: Emiten berbasis teknologi inovatif dengan hak suara multipel (contoh: GOTO).
-   * **`[X]` (Papan Pemantauan Khusus / FCA)**: Saham dalam pengawasan khusus bursa dengan metode perdagangan *Full Call Auction* (diwakili langsung oleh notasi resmi `[X]`).
-
-2. **Kamus Notasi Khusus & Aksi Korporasi:**
-   * **`X`** : Saham tercatat di **Papan Pemantauan Khusus (FCA)**.
-   * **`E`** : Laporan keuangan terakhir menunjukkan **Ekuitas Negatif**.
-   * **`M`** : Terdapat permohonan **PKPU** (Penundaan Kewajiban Pembayaran Utang).
-   * **`D`** : Opini auditor 'Disclaimer' (Tidak Menyatakan Pendapat).
-   * **`A`** : Opini auditor 'Adverse' (Tidak Wajar).
-   * **`N`** : Emiten dengan Saham Hak Suara Multipel (MVS).
-   * **`XD`** : **Ex-Dividend** (perdagangan tanpa hak dividen tunai).
-   * **`XR`** : **Ex-Right** (perdagangan tanpa hak HMETD).
+### Kamus Papan Khusus & Notasi BEI
+Tampilan Screener & Watchlist hanya menampilkan badge minor (`AKS`, `EKB`) dan **Notasi Khusus BEI** (`[X]`, `[E]`, `[M]`, `[D]`, `[A]`, `[N]`, `[XD]`, `[XR]`) agar baris emiten bebas noise (`UTM`/`PGM` disembunyikan).
 
 ---
 
 ## 8. 🚀 Catatan Rilis & Log Pembaruan (Changelog)
+
+### Versi 2.6 — 4-Tab UX Simplification, Auto-Hybrid 1D & Quantitative Engine Sharpening
+* 🧭 **4-Tab Layout & Lazy Startup**: Navigasi bawah diringkas menjadi `Market`, `Screener`, `Portfolio` (Watchlist + Trading Plan), dan `Settings` (+ System Health), dengan inisialisasi chart dan fetch tab secara *lazy* saat dibuka.
+* ⚡ **Auto-Hybrid `1D` Candlestick**: Data harian otomatis menggabungkan arsip Neon DB dengan candle Yahoo Finance hari ini saat jam bursa tanpa toggle manual.
+* 🔬 **Quantitative & Analytics Engine (`lib/metrics.py`)**: Perbaikan perhitungan `U/D Vol Ratio`, *Pocket Pivot*, bobot skor kontinu, hard-gate `ADT20 >= Rp 1M` & non-FCA/notasi toksik, evaluasi `Open T+1` + fee `0.40%` + Structural SL (`Expectancy R`), dan **Portfolio Heat**.
+* 🎯 **Screener 4 Preset + `+ Plan` Handoff**: Filter dirampingkan menjadi 4 preset inti + 6 sort + badge `Late +X%`, serta tombol `+ Plan` di Chart header & panel crossing inline.
 
 ### Versi 2.5 — Institutional Pre-Breakout V2, Watchlist UX Overhaul & Data Integrity (Oktober 2026)
 * ⭐ **Watchlist UX & Time-Stop Heatmap Overhaul**:

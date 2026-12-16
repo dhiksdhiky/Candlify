@@ -129,12 +129,6 @@ CREATE TABLE IF NOT EXISTS candlify_trading_plans (
     updated_at TIMESTAMPTZ DEFAULT NOW()
 );
 
--- Indexes for Fast Query Performance
-CREATE INDEX IF NOT EXISTS idx_broker_summary_ticker_date ON broker_summary (ticker, date);
-CREATE INDEX IF NOT EXISTS idx_harga_saham_ticker_date ON harga_saham (ticker, tanggal);
-CREATE INDEX IF NOT EXISTS idx_watchlists_symbol ON candlify_watchlists (symbol);
-CREATE INDEX IF NOT EXISTS idx_trading_plans_status ON candlify_trading_plans (status);
-
 -- 10. Pre-Breakout Signals (Pre-Breakout Base Engine v2)
 CREATE TABLE IF NOT EXISTS candlify_signals (
     id SERIAL PRIMARY KEY,
@@ -152,10 +146,49 @@ CREATE TABLE IF NOT EXISTS candlify_signals (
     clv_3d FLOAT DEFAULT 0,
     up_down_vol_ratio FLOAT DEFAULT 1.0,
     is_pocket_pivot BOOLEAN DEFAULT FALSE,
+    support_base FLOAT,
+    adt20 FLOAT DEFAULT 0,
     score INT NOT NULL DEFAULT 0,
+    eval_status VARCHAR(24),
+    eval_max_gain FLOAT,
+    eval_max_dd FLOAT,
+    eval_p_max FLOAT,
+    eval_p_min FLOAT,
+    eval_p_last FLOAT,
+    eval_event_day INTEGER DEFAULT 0,
+    eval_days_elapsed INTEGER DEFAULT 0,
+    eval_is_closed BOOLEAN DEFAULT FALSE,
     created_at TIMESTAMPTZ DEFAULT NOW(),
     UNIQUE (date, ticker)
 );
 
+-- 11. Auth Sessions (Stockbit JWT Auto-Refresh)
+CREATE TABLE IF NOT EXISTS auth_sessions (
+    provider VARCHAR(50) PRIMARY KEY,
+    access_token TEXT,
+    refresh_token TEXT,
+    user_agent TEXT,
+    access_exp BIGINT DEFAULT 0,
+    refresh_exp BIGINT DEFAULT 0,
+    updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- 12. Daily Sync Stats Summary (1 row per trading day for fast calendar & pending checks)
+CREATE TABLE IF NOT EXISTS daily_sync_stats (
+    date DATE PRIMARY KEY,
+    harga_total INT DEFAULT 0,
+    active_vol_total INT DEFAULT 0,
+    idx_official_total INT DEFAULT 0,
+    broksum_total INT DEFAULT 0,
+    updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- Indexes for Fast Query Performance
+CREATE INDEX IF NOT EXISTS idx_broker_summary_ticker_date ON broker_summary (ticker, date);
+CREATE INDEX IF NOT EXISTS idx_broker_summary_date_broker ON broker_summary (date, broker_code, ticker);
+CREATE INDEX IF NOT EXISTS idx_harga_saham_ticker_date ON harga_saham (ticker, tanggal);
+CREATE INDEX IF NOT EXISTS idx_harga_saham_tanggal ON harga_saham (tanggal, ticker);
+CREATE INDEX IF NOT EXISTS idx_watchlists_symbol ON candlify_watchlists (symbol);
+CREATE INDEX IF NOT EXISTS idx_trading_plans_status ON candlify_trading_plans (status);
 CREATE INDEX IF NOT EXISTS idx_candlify_signals_date ON candlify_signals (date DESC);
 CREATE INDEX IF NOT EXISTS idx_candlify_signals_ticker ON candlify_signals (ticker);

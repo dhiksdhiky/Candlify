@@ -6,9 +6,8 @@ Tabel harga_saham & daftar_saham dibuat via raw SQL di db_config.py
 karena pipeline menggunakan raw SQL untuk bulk operations.
 """
 
-from sqlalchemy import Column, String, Date, BigInteger, Float, Integer, DateTime, Text
+from sqlalchemy import Column, String, Date, BigInteger, Float, Integer
 from sqlalchemy.orm import declarative_base
-from sqlalchemy.sql import func
 
 Base = declarative_base()
 
@@ -31,15 +30,3 @@ class BrokerSummary(Base):
 
     net_vol = Column(BigInteger, default=0)
     net_val = Column(Float, default=0.0)
-
-
-class BotErrorLog(Base):
-    __tablename__ = 'bot_error_logs'
-
-    id = Column(Integer, primary_key=True, autoincrement=True)
-    bot_name = Column(String(50), nullable=False, index=True)
-    timestamp = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
-    error_level = Column(String(20), nullable=False)
-    ticker = Column(String(10), nullable=True)
-    error_message = Column(String(255), nullable=False)
-    traceback = Column(Text, nullable=True)
