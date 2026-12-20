@@ -754,10 +754,18 @@ def refresh_daily_sync_stats(target_dates: Optional[Iterable] = None) -> int:
                 date_filter_h = f"WHERE h.tanggal IN ({placeholders})"
                 date_filter_b = f"WHERE b.date IN ({placeholders})"
             else:
-                rows_d = conn.execute(text(
-                    "SELECT DISTINCT tanggal FROM harga_saham ORDER BY tanggal DESC LIMIT 14"
-                )).fetchall()
-                recent = [str(r[0])[:10] for r in rows_d if r[0]]
+                rows_d = conn.execute(text("""
+                    SELECT tanggal FROM (
+                        SELECT DISTINCT tanggal FROM harga_saham ORDER BY tanggal DESC LIMIT 14
+                    ) recent_d
+                    UNION
+                    SELECT DISTINCT h.tanggal
+                    FROM harga_saham h
+                    WHERE NOT EXISTS (
+                        SELECT 1 FROM daily_sync_stats s WHERE s.date = h.tanggal
+                    )
+                """)).fetchall()
+                recent = sorted({str(r[0])[:10] for r in rows_d if r[0]})
                 if not recent:
                     return 0
                 placeholders = ", ".join([f":d_{i}" for i in range(len(recent))])

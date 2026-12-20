@@ -62,7 +62,18 @@ def get_calendar_history(month_str: str) -> Dict[str, Any]:
 
     with engine.connect() as db:
         # 1. Coba baca tabel ringkas daily_sync_stats (super cepat, <= 23 baris/bulan)
+        #    Pastikan jumlah hari cocok dengan harga_saham agar cache parsial tidak menutupi hari lain.
         try:
+            expected_days = int(
+                db.execute(
+                    text("""
+                        SELECT COUNT(DISTINCT tanggal)
+                        FROM harga_saham
+                        WHERE tanggal >= :first_day AND tanggal < :next_month_first_day
+                    """),
+                    {"first_day": first_day, "next_month_first_day": next_month_first_day},
+                ).scalar() or 0
+            )
             stats_rows = db.execute(
                 text("""
                     SELECT date, harga_total, active_vol_total, idx_official_total, broksum_total
@@ -80,6 +91,8 @@ def get_calendar_history(month_str: str) -> Dict[str, Any]:
                     "idx_official_synced": int(r[3] or 0),
                     "broksum_synced": int(r[4] or 0),
                 })
+            if len(history_data) < expected_days:
+                history_data = []
         except Exception:
             try:
                 db.rollback()

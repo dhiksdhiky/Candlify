@@ -446,5 +446,97 @@ def test_screener_breakout_20d_liquidity_fca_and_sorts(monkeypatch):
     assert pb[0]["signal_deviation_pct"] > 5.0
 
 
+def test_get_calendar_history_falls_back_on_partial_cache(monkeypatch, tmp_path):
+    from sqlalchemy import create_engine, text
+    import lib.database_monitor as dm
+
+    db_file = tmp_path / "cal_test.db"
+    eng = create_engine(f"sqlite:///{db_file}")
+    with eng.begin() as conn:
+        conn.execute(text("""
+            CREATE TABLE harga_saham (
+                ticker TEXT, tanggal DATE, volume INTEGER, frequency INTEGER
+            )
+        """))
+        conn.execute(text("""
+            CREATE TABLE broker_summary (
+                ticker TEXT, date DATE, broker_code TEXT
+            )
+        """))
+        conn.execute(text("""
+            CREATE TABLE daily_sync_stats (
+                date DATE PRIMARY KEY,
+                harga_total INTEGER,
+                active_vol_total INTEGER,
+                idx_official_total INTEGER,
+                broksum_total INTEGER
+            )
+        """))
+        # 3 trading days in Nov 2026 in harga_saham, 2 in broker_summary
+        for d in ("2026-11-02", "2026-11-27", "2026-11-30"):
+            conn.execute(text("INSERT INTO harga_saham VALUES ('BBCA', :d, 1000, 10)"), {"d": d})
+            conn.execute(text("INSERT INTO broker_summary VALUES ('BBCA', :d, 'BK')"), {"d": d})
+        # Partial cache: only 2026-11-27 and 2026-11-30 (missing 2026-11-02)
+        conn.execute(text("INSERT INTO daily_sync_stats VALUES ('2026-11-27', 1, 1, 1, 1)"))
+        conn.execute(text("INSERT INTO daily_sync_stats VALUES ('2026-11-30', 1, 1, 1, 1)"))
+
+    monkeypatch.setattr(dm, "get_engine", lambda: eng)
+    res = dm.get_calendar_history("2026-11")
+    eng.dispose()
+
+    assert res["status"] == "success"
+    dates = [row["date"] for row in res["history"]]
+    assert dates == ["2026-11-02", "2026-11-27", "2026-11-30"]
+
+
+def test_refresh_daily_sync_stats_backfills_missing_dates(monkeypatch, tmp_path):
+    from datetime import date, timedelta
+    from sqlalchemy import create_engine, text
+    import worker.db_config as dbc
+
+    db_file = tmp_path / "sync_stats_test.db"
+    eng = create_engine(f"sqlite:///{db_file}")
+    with eng.begin() as conn:
+        conn.execute(text("""
+            CREATE TABLE harga_saham (
+                ticker TEXT, tanggal DATE, volume INTEGER, frequency INTEGER
+            )
+        """))
+        conn.execute(text("""
+            CREATE TABLE broker_summary (
+                ticker TEXT, date DATE, broker_code TEXT
+            )
+        """))
+        conn.execute(text("""
+            CREATE TABLE daily_sync_stats (
+                date DATE PRIMARY KEY,
+                harga_total INTEGER,
+                active_vol_total INTEGER,
+                idx_official_total INTEGER,
+                broksum_total INTEGER,
+                updated_at DATETIME
+            )
+        """))
+        base = date(2026, 11, 1)
+        # 20 trading days (older than LIMIT 14)
+        for i in range(20):
+            d_str = (base + timedelta(days=i)).strftime("%Y-%m-%d")
+            conn.execute(text("INSERT INTO harga_saham VALUES ('BBCA', :d, 500, 5)"), {"d": d_str})
+            conn.execute(text("INSERT INTO broker_summary VALUES ('BBCA', :d, 'AK')"), {"d": d_str})
+
+    monkeypatch.setattr(dbc, "engine", eng)
+    monkeypatch.setattr(dbc, "get_dialect", lambda: "sqlite")
+    updated = dbc.refresh_daily_sync_stats(target_dates=None)
+    with eng.connect() as conn:
+        cnt = conn.execute(text("SELECT COUNT(*) FROM daily_sync_stats")).scalar()
+        oldest = conn.execute(text("SELECT MIN(date) FROM daily_sync_stats")).scalar()
+    eng.dispose()
+
+    assert updated == 20
+    assert cnt == 20
+    assert str(oldest)[:10] == "2026-11-01"
+
+
+
 
 
