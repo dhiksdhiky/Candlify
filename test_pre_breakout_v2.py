@@ -537,6 +537,62 @@ def test_refresh_daily_sync_stats_backfills_missing_dates(monkeypatch, tmp_path)
     assert str(oldest)[:10] == "2026-11-01"
 
 
+def test_harvester_auth_expired_sends_telegram_alert_once(monkeypatch):
+    from datetime import date
+    import worker.harvester as harv_mod
+
+    harv = harv_mod.BatchHarvester()
+    target_d = date(2026, 12, 23)
+    sent_alerts = []
+
+    monkeypatch.setattr(harv, "get_pending_dates", lambda: [(target_d, 830, 0)])
+    monkeypatch.setattr(harv, "get_valid_tickers", lambda: {"BBCA"})
+    monkeypatch.setattr(
+        harv.scraper,
+        "fetch_active_brokers",
+        lambda d: (_ for _ in ()).throw(harv_mod.AuthExpiredError("Refresh token ditolak (HTTP 401)")),
+    )
+    monkeypatch.setattr(harv_mod, "log_to_db", lambda *a, **kw: None)
+    monkeypatch.setattr(harv_mod, "send_telegram_alert", lambda msg: sent_alerts.append(msg) or True)
+
+    has_more = harv.run_batch()
+    assert has_more is False
+    assert harv.last_batch_aborted is True
+    assert len(sent_alerts) == 1
+    assert "Token Stockbit Expired" in sent_alerts[0]
+    assert "stockbit_reauth.py" in sent_alerts[0]
+
+
+def test_stockbit_reauth_token_extractor():
+    import base64
+    import json
+    from worker.stockbit_reauth import extract_best_stockbit_tokens
+
+    def _make_jwt(payload: dict) -> str:
+        hdr = base64.urlsafe_b64encode(json.dumps({"alg": "HS256", "typ": "JWT"}).encode()).rstrip(b"=").decode()
+        body = base64.urlsafe_b64encode(json.dumps(payload).encode()).rstrip(b"=").decode()
+        return f"{hdr}.{body}.sig"
+
+    now = 1800000000
+    old_access = _make_jwt({"iss": "STOCKBIT", "iat": now - 7200, "exp": now + 3600, "data": {"uid": 123, "typ": "access"}})
+    new_access = _make_jwt({"iss": "STOCKBIT", "iat": now, "exp": now + 86400, "data": {"uid": 123, "typ": "access"}})
+    new_refresh = _make_jwt({"iss": "STOCKBIT", "iat": now, "exp": now + 604800, "data": {"uid": 123, "typ": "refresh"}})
+    eipo_short = _make_jwt({"iss": "OTHER", "iat": now, "exp": now + 600, "data": {"uid": 123}})
+
+    found = {
+        old_access: "cookie:old",
+        new_access: "cookie:credentialStorage",
+        new_refresh: "cookie:credentialStorage",
+        eipo_short: "localStorage:eipoToken",
+    }
+    acc, acc_exp, ref, ref_exp = extract_best_stockbit_tokens(found)
+    assert acc == new_access
+    assert acc_exp == now + 86400
+    assert ref == new_refresh
+    assert ref_exp == now + 604800
+
+
+
 
 
 

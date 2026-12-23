@@ -18,6 +18,7 @@ import sys
 import time
 import random
 import logging
+import requests
 from datetime import datetime, timedelta, timezone
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
@@ -43,6 +44,27 @@ from dotenv import load_dotenv
 load_dotenv()
 logger = logging.getLogger("Harvester")
 
+
+def send_telegram_alert(message: str) -> bool:
+    """Kirim notifikasi darurat ke Telegram (best-effort, tidak pernah mematahkan harvester)."""
+    token = os.environ.get("TELE_BOT_DHIKSDHIKY", "").strip()
+    chat_id = os.environ.get("TELE_CHAT_ID_DHIKA", "").strip()
+    if not token or not chat_id:
+        return False
+    url = f"https://api.telegram.org/bot{token}/sendMessage"
+    try:
+        resp = requests.post(
+            url,
+            json={"chat_id": chat_id, "text": message, "parse_mode": "Markdown"},
+            timeout=15,
+        )
+        if resp.status_code == 200:
+            return True
+        logger.warning(f"⚠️ Gagal kirim alert Telegram: HTTP {resp.status_code}")
+    except Exception as e:
+        logger.warning(f"⚠️ Gagal kirim alert Telegram: {e}")
+    return False
+
 # ── Konfigurasi Pacing Aman & Batas Keamanan Akun ───────────
 MAX_DATES_PER_RUN = 4 if not TEST_MODE else 1
 MIN_COVERAGE_RATIO = 0.99
@@ -62,6 +84,23 @@ class BatchHarvester:
         self.last_batch_aborted = False
         self.session_dates_attempted = set()
         self.dates_processed_this_run = 0
+        self._auth_alert_sent = False
+
+    def _notify_auth_expired(self, detail: str, norm_date, pending_count: int = 1):
+        """Kirim alert Telegram tepat 1x per run saat sesi Stockbit ditolak/kedaluwarsa."""
+        if self._auth_alert_sent:
+            return
+        self._auth_alert_sent = True
+        safe_detail = str(detail)[:180].replace("`", "'")
+        msg = (
+            "🚨 *Candlify — Token Stockbit Expired!*\n\n"
+            "Harvester dihentikan aman (Auth Circuit Breaker aktif, tanpa brute-force).\n"
+            f"📅 Tanggal tertunda: `{norm_date}` ({pending_count} hari antrean)\n"
+            f"ℹ️ Detail: `{safe_detail}`\n\n"
+            "Solusi: jalankan di laptop lokal:\n"
+            "`python worker/stockbit_reauth.py`"
+        )
+        send_telegram_alert(msg)
 
     def _normalize_date(self, target_date):
         if isinstance(target_date, str):
@@ -342,6 +381,7 @@ class BatchHarvester:
         except AuthExpiredError as ae:
             logger.error(f"🛑 AUTH CIRCUIT BREAKER saat ambil daftar broker: {ae}")
             log_to_db("harvester", "CRITICAL", f"Auth Stockbit expired: {ae}")
+            self._notify_auth_expired(str(ae), norm_date, len(pending_dates))
             self.last_batch_aborted = True
             return False
         except SoftBlockError as sbe:
@@ -392,12 +432,22 @@ class BatchHarvester:
                         "CRITICAL",
                         f"Shadow-empty terdeteksi pada {norm_date} ({consecutive_empty} broker kosong beruntun)",
                     )
+                    send_telegram_alert(
+                        "🚨 *Candlify — Shadow-Empty Stockbit Terdeteksi!*\n\n"
+                        f"📅 Tanggal: `{norm_date}` ({consecutive_empty} broker teratas kosong beruntun)\n"
+                        "Harvester dihentikan aman agar akun terlindungi dan tabel gap tidak tercemar."
+                    )
                     aborted = True
                     break
             elif status == "auth_expired":
                 logger.error(
                     "🛑 Menghentikan batch seketika karena sesi token Stockbit kedaluwarsa/ditolak "
                     "(mencegah akun terkunci)."
+                )
+                self._notify_auth_expired(
+                    f"HTTP 401/403 saat menyapu broker {broker_code}",
+                    norm_date,
+                    len(pending_dates),
                 )
                 aborted = True
                 break
@@ -465,6 +515,11 @@ class BatchHarvester:
                     consecutive_failures = 0
                     has_any_success = True
                 elif status == "auth_expired":
+                    self._notify_auth_expired(
+                        f"HTTP 401/403 saat retry broker {broker_code}",
+                        norm_date,
+                        len(pending_dates),
+                    )
                     aborted = True
                     break
                 elif status == "soft_block":
