@@ -3,7 +3,7 @@
  * Strategy: Cache-First for static vendor assets, Network-First (2.5s timeout) for app shell
  */
 
-const CACHE_NAME = 'candlify-v2-2.6.0';
+const CACHE_NAME = 'candlify-v2-2.6.1';
 
 const VENDOR_ASSETS = [
   './js/klinecharts.min.js',
